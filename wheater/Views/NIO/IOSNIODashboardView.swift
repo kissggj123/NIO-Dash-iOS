@@ -401,7 +401,7 @@ struct IOSNIODashboardView: View {
         case .energy:
             cardColumns(twoColumns,
                 left: { energyCard },
-                right: { NIOEfficiencyCard(soc: soc, batteryCapacityKwh: service.estimateBatteryCapacityKwh(socStatus: soc), measured: service.measuredConsumption, measuredSegmentCount: service.measuredSegmentCount) })
+                right: { NIOEfficiencyCard(soc: soc, batteryCapacityKwh: service.estimateBatteryCapacityKwh(socStatus: soc), measured: service.measuredConsumption, measuredSegmentCount: service.measuredSegmentCount, prediction: service.consumptionPrediction, consumptionSampleCount: service.consumptionSampleCount) })
         case .tyres:
             cardColumns(twoColumns,
                 left: { tyreCard },
@@ -873,7 +873,7 @@ struct IOSNIODashboardView: View {
             NIOBluetoothKeysCard(service: service)
             statusCard
             energyCard
-            NIOEfficiencyCard(soc: soc, batteryCapacityKwh: service.estimateBatteryCapacityKwh(socStatus: soc), measured: service.measuredConsumption, measuredSegmentCount: service.measuredSegmentCount)
+            NIOEfficiencyCard(soc: soc, batteryCapacityKwh: service.estimateBatteryCapacityKwh(socStatus: soc), measured: service.measuredConsumption, measuredSegmentCount: service.measuredSegmentCount, prediction: service.consumptionPrediction, consumptionSampleCount: service.consumptionSampleCount)
             NIOModesCard(offcar: status?.offcarModeStatus, v2lStatus: soc?.v2lStatus)
             NIOAccessoriesCard(
                 lvBatt: status?.lvBattStatus,

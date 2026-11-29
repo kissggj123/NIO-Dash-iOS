@@ -2199,6 +2199,11 @@ enum NIOConsumptionLib {
         var kwhPer100Km: Double
         var distanceKm: Double
         var endTime: Date
+        // 窗口信息（供端上能耗模型特征工程使用；历史序列缺失时为 nil）
+        var startTime: Date?
+        var startSoc: Double?
+        var outsideTempC: Double?
+        var insideTempC: Double?
     }
 
     /// 从按时间升序的快照序列中切分有效行驶段并测算各段电耗（单次 O(n) 索引扫描）
@@ -2237,10 +2242,26 @@ enum NIOConsumptionLib {
             let energyKwh = (anchor.soc - snap.soc) / 100.0 * batteryCapacityKwh
             let consumption = energyKwh / (distance / 100.0)
             if plausibleRange.contains(consumption) {
+                // 段内快照按时间间隔加权均温（缺温度字段时忽略该样本）
+                let windowSnaps = valid[anchorIndex...index]
+                var outSum = 0.0
+                var inSum = 0.0
+                var weight = 0.0
+                for pair in windowSnaps.indices.dropFirst() {
+                    let gap = TimeInterval(valid[pair].ts - valid[pair - 1].ts)
+                    guard gap > 0 else { continue }
+                    weight += gap
+                    outSum += valid[pair].outsideTemp * gap
+                    inSum += valid[pair].insideTemp * gap
+                }
                 result.append(Segment(
                     kwhPer100Km: consumption,
                     distanceKm: distance,
-                    endTime: Date(timeIntervalSince1970: TimeInterval(snap.ts) / 1000.0)
+                    endTime: Date(timeIntervalSince1970: TimeInterval(snap.ts) / 1000.0),
+                    startTime: Date(timeIntervalSince1970: TimeInterval(anchor.ts) / 1000.0),
+                    startSoc: anchor.soc,
+                    outsideTempC: weight > 0 ? outSum / weight : nil,
+                    insideTempC: weight > 0 ? inSum / weight : nil
                 ))
             }
             anchorIndex = index

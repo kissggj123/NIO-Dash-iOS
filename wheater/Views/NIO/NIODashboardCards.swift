@@ -271,6 +271,15 @@ struct NIOEfficiencyCard: View {
     var measured: NIOConsumptionLib.MeasuredConsumption? = nil
     /// 推测电耗采集进度：当前累计有效段数（目标 NIOConsumptionLib.segmentTarget），进度条展示"还要多久出数据"
     var measuredSegmentCount: Int = 0
+    /// 端上微模型预测（样本 ≥ 8 就绪；nil 或回退态时 UI 显示实测均值 + 预热进度）
+    var prediction: NIOConsumptionModel.Prediction? = nil
+    /// 能耗模型当前样本数（预热进度条）
+    var consumptionSampleCount: Int = 0
+
+    private var isModelReady: Bool {
+        guard let prediction else { return false }
+        return !prediction.isFallback
+    }
 
     private var nominalRange: Double? {
         guard let cltc = soc?.remainingRange, cltc > 0, let pct = soc?.soc, pct > 0 else { return nil }
@@ -334,7 +343,24 @@ struct NIOEfficiencyCard: View {
                     Spacer(minLength: 0)
                 }
 
-                if let measured {
+                if isModelReady, let prediction {
+                    // 模型就绪：预测值为主，实测均值与采集进度收起
+                    Divider()
+                    HStack {
+                        Label("模型预测", systemImage: "sparkles")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(String(format: "%.1f kWh/100km", prediction.kwhPer100Km))
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.primary)
+                            Text("样本 \(prediction.sampleCount) · 置信度\(prediction.confidence.rawValue)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let measured {
                     Divider()
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
@@ -351,16 +377,16 @@ struct NIOEfficiencyCard: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        measuredProgressRow(count: measured.segmentCount)
+                        measuredProgressRow(count: max(consumptionSampleCount, measured.segmentCount))
                     }
-                } else if measuredSegmentCount > 0 {
-                    // 已有评分但实测电耗尚未就绪：同样展示采集进度，让用户知道"还要多久出数据"
+                } else if consumptionSampleCount > 0 || measuredSegmentCount > 0 {
+                    // 模型预热中：样本入库进度条，就绪后切换为模型预测
                     Divider()
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("推测电耗采集中 · 行驶里程越多越准确")
+                        Text("推测电耗模型预热中 · 行驶里程越多越准确")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        measuredProgressRow(count: measuredSegmentCount)
+                        measuredProgressRow(count: max(consumptionSampleCount, measuredSegmentCount))
                     }
                 }
 
@@ -389,16 +415,16 @@ struct NIOEfficiencyCard: View {
                                     measured.kwhPer100Km, measured.segmentCount, measured.distanceKm))
                             .font(.caption.weight(.semibold).monospacedDigit())
                     }
-                    measuredProgressRow(count: measured.segmentCount)
+                    measuredProgressRow(count: max(consumptionSampleCount, measured.segmentCount))
                 }
                 .padding(.vertical, 4)
-            } else if measuredSegmentCount > 0 {
-                // 推测电耗采集中：尚无评分基准（缺续航达成率）但已有有效行驶段，展示进度让用户知道"还要多久出数据"
+            } else if consumptionSampleCount > 0 || measuredSegmentCount > 0 {
+                // 推测电耗模型预热中：尚无评分基准但已有有效行驶段
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("推测电耗采集中 · 行驶里程越多越准确")
+                    Text("推测电耗模型预热中 · 行驶里程越多越准确")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    measuredProgressRow(count: measuredSegmentCount)
+                    measuredProgressRow(count: max(consumptionSampleCount, measuredSegmentCount))
                 }
                 .padding(.vertical, 4)
             } else {
@@ -410,15 +436,15 @@ struct NIOEfficiencyCard: View {
         }
     }
 
-    /// 采集进度条：有效行驶段数 / 目标段数（10 段），采满后显示"已就绪"
+    /// 模型预热进度条：能耗模型样本数 / 目标（8 段），就绪后 UI 切换为模型预测
     @ViewBuilder
     private func measuredProgressRow(count: Int) -> some View {
-        let target = NIOConsumptionLib.segmentTarget
+        let target = NIOConsumptionModel.minSamples
         let progress = Double(min(count, target)) / Double(target)
         VStack(alignment: .leading, spacing: 3) {
             ProgressView(value: progress)
                 .tint(progress >= 1.0 ? .green : .blue)
-            Text(count >= target ? "样本充足 · 数据已就绪" : "采集中 \(count)/\(target) 段 · 有效行驶段随日常用车自动累积")
+            Text(count >= target ? "样本充足 · 模型就绪" : "模型预热 \(count)/\(target) 段 · 有效行驶段随日常用车自动累积")
                 .font(.system(size: 9))
                 .foregroundStyle(.secondary)
         }

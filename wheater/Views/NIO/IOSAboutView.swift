@@ -687,11 +687,23 @@ struct NIOAboutRelease {
 
 enum NIOAboutReleases {
     static let all: [NIOAboutRelease] = [
-        // v5.13.0
+        // v5.13.0 (Build 2827)
+        NIOAboutRelease(
+            version: "v5.13.0 (Build 2827)",
+            date: "2026-11",
+            isLatest: true,
+            items: [
+                ("🔬 端上微型能耗模型", [
+                    "⚡️ 智能个性化推测：引入 Accelerate 闭式解岭回归轻量模型，结合 11 维行车与环境特征（均速、急加减速频次、段内外温差、起始 SOC、时间窗口等）动态推算百公里电耗",
+                    "📈 增量训练与平滑过渡：冷启动阶段展示模型预热进度条（8 段就绪），样本充足后自动切换为模型高精度预测并标明置信度",
+                    "💾 本地安全环形沉淀：样本与模型权重全闭环存储于端上（≤300 条），零隐私外泄"
+                ])
+            ]),
+        // v5.13.0 (Build 2826)
         NIOAboutRelease(
             version: "v5.13.0 (Build 2826)",
             date: "2026-11",
-            isLatest: true,
+            isLatest: false,
             items: [
                 ("🔭 观星行程", [
                     "🪄 智能字段补全：月光（本地月相计算）/ Bortle（观测点规则库）/ 常见流星雨 ZHR（IMO 静态表）进详情页自动回填，无需手动确认",

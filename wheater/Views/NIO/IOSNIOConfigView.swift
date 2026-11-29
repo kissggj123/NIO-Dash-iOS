@@ -1646,6 +1646,29 @@ struct IOSNIOConfigView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(pastelYellow.opacity(0.3), lineWidth: 1))
             }
 
+            #if DEBUG
+            Button {
+                service.runConsumptionModelSelfCheck()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "gauge.with.dial.needle.bottom.50percent")
+                        .foregroundStyle(mintCyan)
+                    Text("能耗模型自检 (DEBUG)")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(NIOThemePaint.text.opacity(0.4))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(NIOThemePaint.fill)
+                .foregroundStyle(NIOThemePaint.text)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(mintCyan.opacity(0.3), lineWidth: 1))
+            }
+            #endif
+
             HStack(spacing: 12) {
                 Button(action: { showAboutSheet = true }) {
                     HStack(spacing: 6) {

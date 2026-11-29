@@ -133,11 +133,17 @@ final class NIOService: ObservableObject {
     @Published var serviceSummary: NIOServiceSummary?
     @Published var recentOrders: [NIOServiceOrder] = []
     @Published var checkinData: NIOCheckinData?
+    /// 行程环形缓存（≤200 条按 tripId 去重）：供能耗模型特征对齐，不直接进 UI
+    private var journeyHistoryCache: [NIOJourney] = []
     @Published var history: [NIOVehicleSnapshot] = []
     /// SOC 差值实测电耗（近 10 段纯行驶段加权均值），随 history 更新在后台重算，供能耗评分卡直接读取
     @Published var measuredConsumption: NIOConsumptionLib.MeasuredConsumption? = nil
     /// 推测电耗采集进度：当前累计有效行驶段数（目标 NIOConsumptionLib.segmentTarget = 10 段）
     @Published var measuredSegmentCount: Int = 0
+    /// 端上微模型能耗预测（样本 ≥ 8 段才发布；nil 时 UI 回退实测均值/预热进度）
+    @Published var consumptionPrediction: NIOConsumptionModel.Prediction? = nil
+    /// 能耗模型当前累计样本数（预热进度条目标 NIOConsumptionModel.minSamples = 8）
+    @Published var consumptionSampleCount: Int = 0
     @Published var dailyPaths: [NIODailyPath] = []
     @Published var dailyMileageDeltas: [NIODailyDelta] = []
     /// 最近一次完整行程（journey_merge/status）与当日里程统计（journeys/daily_data）
@@ -259,6 +265,7 @@ final class NIOService: ObservableObject {
     private var ordersFile: URL { dataDirectory.appendingPathComponent("orders.json") }
     private var journeyFile: URL { dataDirectory.appendingPathComponent("journey.json") }
     private var dailyStatsFile: URL { dataDirectory.appendingPathComponent("daily_stats.json") }
+    private var journeysCacheFile: URL { dataDirectory.appendingPathComponent("recent_journeys.json") }
 
     var cachedTyreStatus: [String: NIOJSONValue]? = nil
     var cachedLvBattStatus: [String: NIOJSONValue]? = nil
@@ -1443,16 +1450,29 @@ final class NIOService: ObservableObject {
         let copy = snapshots
         // 电池容量档位在主线程取一次（estimateBatteryCapacityKwh 依赖 vehicleData 快照）
         let capacity = estimateBatteryCapacityKwh(socStatus: vehicleData?.data?.status?.socStatus)
+        let journeys = journeyHistoryCache
+        let directory = dataDirectory
         Task.detached(priority: .userInitiated) {
             let paths = NIOVehicleLib.buildDailyPaths(history: copy)
             let deltas = NIOVehicleLib.computeDailyMileageDeltas(history: copy)
             let measured = NIOConsumptionLib.measuredConsumption(from: copy, batteryCapacityKwh: capacity)
             let segmentCount = NIOConsumptionLib.validSegmentCount(from: copy, batteryCapacityKwh: capacity)
+            // 端上微模型：样本入库 → 重训 → 对最近行程预测（毫秒级，无网络）
+            let latestSegment = NIOConsumptionLib.segments(from: copy, batteryCapacityKwh: capacity).last
+            let modelResult = NIOConsumptionModel.refresh(
+                history: copy,
+                journeys: journeys,
+                batteryCapacityKwh: capacity,
+                latestSegment: latestSegment,
+                fallbackMeasured: measured,
+                directory: directory)
             await MainActor.run {
                 NIOService.shared.dailyPaths = paths
                 NIOService.shared.dailyMileageDeltas = deltas
                 NIOService.shared.measuredConsumption = measured
                 NIOService.shared.measuredSegmentCount = segmentCount
+                NIOService.shared.consumptionPrediction = modelResult.prediction
+                NIOService.shared.consumptionSampleCount = modelResult.sampleCount
             }
         }
     }
@@ -1502,6 +1522,7 @@ final class NIOService: ObservableObject {
         let oFile = ordersFile
         let jFile = journeyFile
         let dsFile = dailyStatsFile
+        let jcFile = journeysCacheFile
         Task.detached(priority: .userInitiated) { [weak self] in
             var fetchedAt: Date? = nil
             var vehicle: NIOVehicleResponse? = nil
@@ -1606,6 +1627,10 @@ final class NIOService: ObservableObject {
             if let data = try? Data(contentsOf: dsFile) {
                 dailyStats = try? JSONDecoder().decode(NIODailyStats.self, from: data)
             }
+            var journeys: [NIOJourney] = []
+            if let data = try? Data(contentsOf: jcFile) {
+                journeys = (try? JSONDecoder().decode([NIOJourney].self, from: data)) ?? []
+            }
 
             let finalVehicle = vehicle
             let finalCachedTyre = cachedTyre
@@ -1626,6 +1651,7 @@ final class NIOService: ObservableObject {
             let finalOrders = orders
             let finalJourney = journey
             let finalDailyStats = dailyStats
+            let finalJourneys = journeys
 
             await MainActor.run { [weak self] in
                 guard let self = self else { return }
@@ -1658,6 +1684,7 @@ final class NIOService: ObservableObject {
                 if !finalOrders.isEmpty, self.recentOrders.isEmpty { self.recentOrders = finalOrders }
                 if let j = finalJourney, self.recentJourney == nil { self.recentJourney = j }
                 if let ds = finalDailyStats, self.dailyStats == nil { self.dailyStats = ds }
+                if self.journeyHistoryCache.isEmpty, !finalJourneys.isEmpty { self.journeyHistoryCache = finalJourneys }
             }
         }
     }
@@ -1866,11 +1893,15 @@ final class NIOService: ObservableObject {
         // 1. 最近行程
         if let (obj, code) = await signedGet(host: "icar.nio.com", path: "/api/1/vehicle/journey_merge/status"),
            (obj["result_code"] as? String) == "success" {
-            if let d = obj["data"] as? [String: Any],
-               let jData = try? JSONSerialization.data(withJSONObject: d),
-               let journey = try? JSONDecoder().decode(NIOJourneyContainer.self, from: jData) {
-                recentJourney = journey.journey
-                saveJSONAsync(journey.journey, to: journeyFile)
+            if let d = obj["data"] as? [String: Any] {
+                // 能耗模型 Phase A 探测：原始 JSON 落盘确认是否含未解码的电耗字段（验证后移除）
+                NIOConsumptionModel.probeRawResponse(d, kind: "journey_merge", directory: dataDirectory)
+                if let jData = try? JSONSerialization.data(withJSONObject: d),
+                   let journey = try? JSONDecoder().decode(NIOJourneyContainer.self, from: jData) {
+                    recentJourney = journey.journey
+                    saveJSONAsync(journey.journey, to: journeyFile)
+                    appendJourneyToCache(journey.journey)
+                }
             }
             appendLog(NIOFetchLogEntry(category: "journey", level: "info", message: "最近行程拉取成功", detail: nil, timestamp: Date(), requestURL: "/api/1/vehicle/journey_merge/status", requestMethod: "GET", requestBody: nil, responsePreview: nil, statusCode: code))
         }
@@ -1878,15 +1909,60 @@ final class NIOService: ObservableObject {
         // 2. 当日里程统计
         if let (obj, code) = await signedGet(host: "icar.nio.com", path: "/api/1/vehicle/journeys/daily_data"),
            (obj["result_code"] as? String) == "success" {
-            if let d = obj["data"] as? [String: Any],
-               let dsData = try? JSONSerialization.data(withJSONObject: d),
-               let stats = try? JSONDecoder().decode(NIODailyStats.self, from: dsData) {
-                dailyStats = stats
-                saveJSONAsync(stats, to: dailyStatsFile)
+            if let d = obj["data"] as? [String: Any] {
+                NIOConsumptionModel.probeRawResponse(d, kind: "journeys_daily", directory: dataDirectory)
+                if let dsData = try? JSONSerialization.data(withJSONObject: d),
+                   let stats = try? JSONDecoder().decode(NIODailyStats.self, from: dsData) {
+                    dailyStats = stats
+                    saveJSONAsync(stats, to: dailyStatsFile)
+                }
             }
             appendLog(NIOFetchLogEntry(category: "journey", level: "info", message: "当日里程统计拉取成功", detail: nil, timestamp: Date(), requestURL: "/api/1/vehicle/journeys/daily_data", requestMethod: "GET", requestBody: nil, responsePreview: nil, statusCode: code))
         }
     }
+
+    /// 行程入环形缓存（按 tripId 去重，最新在尾部）并后台落盘
+    private func appendJourneyToCache(_ journey: NIOJourney?) {
+        guard let journey, let tripId = journey.tripId, !tripId.isEmpty else { return }
+        if journeyHistoryCache.contains(where: { $0.tripId == tripId }) { return }
+        journeyHistoryCache.append(journey)
+        if journeyHistoryCache.count > 200 {
+            journeyHistoryCache.removeFirst(journeyHistoryCache.count - 200)
+        }
+        saveJSONAsync(journeyHistoryCache, to: journeysCacheFile)
+    }
+
+    #if DEBUG
+    /// 能耗模型自检（仅 DEBUG）：读沙盒 history + journeys 缓存跑全管线，结果写入诊断日志
+    func runConsumptionModelSelfCheck() {
+        let directory = dataDirectory
+        let historyCopy = history
+        let journeys = journeyHistoryCache
+        let capacity = estimateBatteryCapacityKwh(socStatus: vehicleData?.data?.status?.socStatus)
+        let measured = measuredConsumption
+        Task.detached(priority: .userInitiated) {
+            let segs = NIOConsumptionLib.segments(from: historyCopy, batteryCapacityKwh: capacity)
+            let result = NIOConsumptionModel.refresh(
+                history: historyCopy,
+                journeys: journeys,
+                batteryCapacityKwh: capacity,
+                latestSegment: segs.last,
+                fallbackMeasured: measured,
+                directory: directory)
+            let detail = "有效段 \(segs.count) · 模型样本 \(result.sampleCount) · "
+                + (result.prediction.map {
+                    "预测 \($0.kwhPer100Km) kWh/100km（置信度\($0.confidence.rawValue)）"
+                } ?? "预测未就绪（回退实测均值）")
+            await MainActor.run {
+                NIOService.shared.appendLog(NIOFetchLogEntry(
+                    category: "consumption_model", level: "info",
+                    message: "能耗模型自检完成", detail: detail,
+                    timestamp: Date(), requestURL: nil, requestMethod: nil,
+                    requestBody: nil, responsePreview: nil, statusCode: nil))
+            }
+        }
+    }
+    #endif
 
     /// journey_merge/status 的 data 包装（data.journey 为行程主体）
     private struct NIOJourneyContainer: Decodable {
