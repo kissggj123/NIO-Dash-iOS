@@ -1675,6 +1675,7 @@ final class NIOService: ObservableObject {
                     // 显示最近缓存车况，不再停留在"打开 App 同步车况"空状态
                     self.updateLiveActivity()
                 }
+                if self.journeyHistoryCache.isEmpty, !finalJourneys.isEmpty { self.journeyHistoryCache = finalJourneys }
                 if !finalHistory.isEmpty, self.history.isEmpty {
                     self.history = finalHistory
                     self.updateDerivedMetrics(from: finalHistory)
@@ -1684,7 +1685,6 @@ final class NIOService: ObservableObject {
                 if !finalOrders.isEmpty, self.recentOrders.isEmpty { self.recentOrders = finalOrders }
                 if let j = finalJourney, self.recentJourney == nil { self.recentJourney = j }
                 if let ds = finalDailyStats, self.dailyStats == nil { self.dailyStats = ds }
-                if self.journeyHistoryCache.isEmpty, !finalJourneys.isEmpty { self.journeyHistoryCache = finalJourneys }
             }
         }
     }
@@ -1921,14 +1921,18 @@ final class NIOService: ObservableObject {
         }
     }
 
-    /// 行程入环形缓存（按 tripId 去重，最新在尾部）并后台落盘
+    /// 行程入环形缓存（按 tripId 覆盖/新增，按起始时间升序）并后台落盘
     private func appendJourneyToCache(_ journey: NIOJourney?) {
         guard let journey, let tripId = journey.tripId, !tripId.isEmpty else { return }
-        if journeyHistoryCache.contains(where: { $0.tripId == tripId }) { return }
-        journeyHistoryCache.append(journey)
-        if journeyHistoryCache.count > 200 {
-            journeyHistoryCache.removeFirst(journeyHistoryCache.count - 200)
+        if let idx = journeyHistoryCache.firstIndex(where: { $0.tripId == tripId }) {
+            journeyHistoryCache[idx] = journey
+        } else {
+            journeyHistoryCache.append(journey)
+            if journeyHistoryCache.count > 200 {
+                journeyHistoryCache.removeFirst(journeyHistoryCache.count - 200)
+            }
         }
+        journeyHistoryCache.sort { ($0.startTime ?? 0) < ($1.startTime ?? 0) }
         saveJSONAsync(journeyHistoryCache, to: journeysCacheFile)
     }
 

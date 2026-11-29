@@ -164,7 +164,7 @@ final class StargazingTripStore: ObservableObject {
         var parseErrors = 0
         for payload in payloads {
             if var trip = try? decoder.decode(StargazingTrip.self, from: payload) {
-                applyIMOStaticFallback(&trip)
+                applyIntelligentDefaults(&trip)
                 parsed.append(trip)
             } else {
                 parseErrors += 1
@@ -497,19 +497,136 @@ final class StargazingTripStore: ObservableObject {
         return (start, calendar.date(from: endComps) ?? start.addingTimeInterval(10 * 3600))
     }
 
-    /// IMO 静态年历兜底：JSON 缺 ZHR/辐射点赤经赤纬/母体时按星座/名称补齐
-    /// （ZHR/极大时刻/辐射点无实时 API，IMO 即静态年历）
-    private func applyIMOStaticFallback(_ trip: inout StargazingTrip) {
-        guard let imo = StargazingLocalAstronomy.imoMatch(
-            constellation: trip.constellation, name: trip.name) else { return }
-        if trip.zhr == nil { trip.zhr = imo.zhr }
-        if trip.parentBody == nil { trip.parentBody = imo.parent }
-        if trip.radiant?.equatorial == nil {
-            let eq = Radiant.Equatorial(raDeg: imo.raDeg, decDeg: imo.decDeg)
-            if trip.radiant == nil {
-                trip.radiant = Radiant(horizontal: nil, equatorial: eq)
+    /// 智能缺省字段全流程补齐：
+    /// 1. IMO 静态年历：流星雨名称/星座匹配 ZHR、极大期、赤经赤纬、母体
+    /// 2. 本地天文引擎（SunCalc）：月相、月出月落时刻、照度百分比、月光干扰评估
+    /// 3. 本地太阳升落推算：天文晨昏蒙影、真正黑夜窗口（Dark Window）
+    /// 4. 辐射点地平坐标轨迹推算：若缺少横向轨迹但有赤经赤纬，利用恒星时矩阵推演窗口时序
+    /// 5. 观测点 Bortle 光害等级多维度规则库推断
+    private func applyIntelligentDefaults(_ trip: inout StargazingTrip) {
+        // 1. IMO 流星雨静态年历补齐
+        if let imo = StargazingLocalAstronomy.imoMatch(
+            constellation: trip.constellation, name: trip.name) {
+            if trip.constellation == nil { trip.constellation = imo.constellation }
+            if trip.type == nil { trip.type = "meteor_shower" }
+            if trip.zhr == nil { trip.zhr = imo.zhr }
+            if trip.parentBody == nil { trip.parentBody = imo.parent }
+            if trip.radiant?.equatorial == nil {
+                let eq = Radiant.Equatorial(raDeg: imo.raDeg, decDeg: imo.decDeg)
+                if trip.radiant == nil {
+                    trip.radiant = Radiant(horizontal: nil, equatorial: eq)
+                } else {
+                    trip.radiant?.equatorial = eq
+                }
+            }
+        }
+
+        let refDate = trip.startDate ?? trip.importedAt
+        let lat = trip.primaryLocation?.lat ?? 31.2304
+        let lng = trip.primaryLocation?.lng ?? 121.4737
+        let timeFormatter = DateFormatter()
+        timeFormatter.dateFormat = "HH:mm"
+        timeFormatter.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+
+        // 2. 月相与月光干扰自动推算
+        if trip.moonInterference == nil || trip.moonInterference?.illuminationPctAtPeak == nil {
+            let phase = StargazingLocalAstronomy.moonPhase(date: refDate)
+            let moon = StargazingLocalAstronomy.moonTimes(date: refDate, lat: lat, lng: lng)
+            let pct = (phase.illuminationFraction * 100).rounded()
+
+            let phaseZh: String
+            switch phase.phaseName {
+            case "New Moon": phaseZh = "新月 / 朔月"
+            case "Waxing Crescent": phaseZh = "娥眉月"
+            case "First Quarter": phaseZh = "上弦月"
+            case "Waxing Gibbous": phaseZh = "渐盈凸月"
+            case "Full Moon": phaseZh = "满月 / 望月"
+            case "Waning Gibbous": phaseZh = "渐亏凸月"
+            case "Last Quarter": phaseZh = "下弦月"
+            case "Waning Crescent": phaseZh = "残月"
+            default: phaseZh = phase.phaseName
+            }
+
+            let impactLevel: String
+            if pct < 15 {
+                impactLevel = "无干扰（极佳）"
+            } else if pct < 35 {
+                impactLevel = "微弱月光（良好）"
+            } else if pct < 65 {
+                impactLevel = "中度月光干扰"
             } else {
-                trip.radiant?.equatorial = eq
+                impactLevel = "强烈月光干扰"
+            }
+
+            trip.moonInterference = MoonInterference(
+                phase: phase.phaseName.lowercased().replacingOccurrences(of: " ", with: "_"),
+                phaseDesc: phaseZh,
+                illuminationPctAtPeak: pct,
+                moonriseLocal: moon.moonrise.map { timeFormatter.string(from: $0) },
+                moonsetDec14Local: moon.moonset.map { timeFormatter.string(from: $0) },
+                moonsetDec14Unix: moon.moonset?.timeIntervalSince1970,
+                impactLevel: impactLevel,
+                note: "本地天文引擎自动推算（SunCalc 算法）"
+            )
+        }
+
+        // 3. 晨昏线与真正黑夜窗口推算
+        if trip.sunTwilight == nil || trip.sunTwilight?.darkWindowPeakNight == nil {
+            let sun = StargazingLocalAstronomy.sunTimes(date: refDate, lat: lat, lng: lng)
+            if let astroStart = sun.astroStart, let astroEnd = sun.astroEnd {
+                let darkWindow = SunTwilight.DarkWindow(
+                    startLocal: timeFormatter.string(from: astroStart),
+                    endLocal: timeFormatter.string(from: astroEnd),
+                    startUnix: astroStart.timeIntervalSince1970,
+                    endUnix: astroEnd.timeIntervalSince1970
+                )
+                if trip.sunTwilight == nil {
+                    trip.sunTwilight = SunTwilight(darkWindowPeakNight: darkWindow, daily: [:])
+                } else {
+                    trip.sunTwilight?.darkWindowPeakNight = darkWindow
+                }
+            }
+        }
+
+        // 4. 辐射点地平坐标轨迹与极大期方位推算
+        if trip.radiant?.horizontal == nil,
+           let eq = trip.radiant?.equatorial,
+           let ra = eq.raDeg, let dec = eq.decDeg,
+           let start = trip.startDate, let end = trip.endDate {
+            let timeline = RadiantAstrometry.timeline(
+                raDeg: ra, decDeg: dec, lat: lat, lng: lng, start: start, end: end
+            )
+            if !timeline.isEmpty {
+                let maxAlt = timeline.compactMap(\.altDeg).max() ?? 0
+                let bestEntry = timeline.max { ($0.altDeg ?? 0) < ($1.altDeg ?? 0) }
+                let horiz = Radiant.Horizontal(
+                    altazTimeline: timeline,
+                    riseTimeLocal: nil,
+                    setTimeLocal: nil,
+                    culminationTimeLocal: bestEntry?.timeLocal,
+                    culminationAltDeg: maxAlt > 0 ? maxAlt : nil,
+                    maxAltitudeDeg: maxAlt > 0 ? maxAlt : nil,
+                    azimuthDesc: bestEntry?.azCompass.map { "极大期辐射点位于 \($0) 方向，最高高度角约 \(Int(maxAlt))°" }
+                )
+                if trip.radiant == nil {
+                    trip.radiant = Radiant(horizontal: horiz, equatorial: eq)
+                } else {
+                    trip.radiant?.horizontal = horiz
+                }
+            }
+        }
+
+        // 5. 推荐观测点 Bortle 等级补齐
+        if !trip.recommendedLocations.isEmpty {
+            for i in trip.recommendedLocations.indices {
+                if trip.recommendedLocations[i].bortleClass == nil {
+                    let loc = trip.recommendedLocations[i]
+                    if let bortle = StargazingLocalAstronomy.bortleFallback(
+                        locationName: loc.name, tag: loc.tag, city: loc.city
+                    ) {
+                        trip.recommendedLocations[i].bortleClass = bortle
+                    }
+                }
             }
         }
     }

@@ -549,20 +549,18 @@ struct MoonInterference: Codable, Equatable, Hashable {
         self.note = note
     }
 
-    /// 月相 emoji（兼容 "full_moon" 枚举与 "Full Moon" 英文文本）
+    /// 月相 emoji（兼容 "full_moon" 枚举、"Full Moon" 英文文本与中文月相名）
     var phaseEmoji: String {
-        let normalized = (phase ?? "").lowercased().replacingOccurrences(of: " ", with: "_")
-        switch normalized {
-        case "new_moon": return "🌑"
-        case "waxing_crescent": return "🌒"
-        case "first_quarter": return "🌓"
-        case "waxing_gibbous": return "🌔"
-        case "full_moon": return "🌕"
-        case "waning_gibbous": return "🌖"
-        case "last_quarter": return "🌗"
-        case "waning_crescent": return "🌘"
-        default: return "🌙"
-        }
+        let p = (phase ?? phaseDesc ?? "").lowercased().replacingOccurrences(of: " ", with: "_")
+        if p.contains("new") || p.contains("朔") { return "🌑" }
+        if p.contains("waxing_crescent") || p.contains("娥眉") || p.contains("蛾眉") { return "🌒" }
+        if p.contains("first_quarter") || p.contains("上弦") { return "🌓" }
+        if p.contains("waxing_gibbous") || p.contains("盈凸") { return "🌔" }
+        if p.contains("full") || p.contains("满月") || p.contains("望") { return "🌕" }
+        if p.contains("waning_gibbous") || p.contains("亏凸") { return "🌖" }
+        if p.contains("last_quarter") || p.contains("下弦") { return "🌗" }
+        if p.contains("waning_crescent") || p.contains("残月") { return "🌘" }
+        return "🌙"
     }
 }
 
@@ -594,11 +592,24 @@ struct SunTwilight: Codable, Equatable, Hashable {
         try? c.encodeIfPresent(daily, forKey: .daily)
     }
 
+    /// 供本地存档与推算编码用
+    init(darkWindowPeakNight: DarkWindow? = nil, daily: [String: DayInfo] = [:]) {
+        self.darkWindowPeakNight = darkWindowPeakNight
+        self.daily = daily
+    }
+
     struct DarkWindow: Codable, Equatable, Hashable {
         var startLocal: String?
         var endLocal: String?
         var startUnix: Double?
         var endUnix: Double?
+
+        init(startLocal: String? = nil, endLocal: String? = nil, startUnix: Double? = nil, endUnix: Double? = nil) {
+            self.startLocal = startLocal
+            self.endLocal = endLocal
+            self.startUnix = startUnix
+            self.endUnix = endUnix
+        }
 
         private enum CodingKeys: String, CodingKey {
             case startLocal = "start_local"

@@ -735,7 +735,7 @@ struct StargazingTripDetailView: View {
         }
         if trip.primaryLocation?.bortleClass == nil,
            let location = trip.primaryLocation,
-           let bortle = StargazingLocalAstronomy.bortleFallback(locationName: location.name) {
+           let bortle = StargazingLocalAstronomy.bortleFallback(locationName: location.name, tag: location.tag, city: location.city) {
             completion["recommended_locations"] = trip.recommendedLocations.map { loc in
                 ["id": loc.id, "name": loc.name,
                  "coordinates": ["lat": loc.lat, "lng": loc.lng],
@@ -1133,7 +1133,7 @@ struct StargazingTripDetailView: View {
                 } label: {
                     HStack(spacing: 10) {
                         BortleBadge(bortleClass: location.bortleClass
-                            ?? StargazingLocalAstronomy.bortleFallback(locationName: location.name)
+                            ?? StargazingLocalAstronomy.bortleFallback(locationName: location.name, tag: location.tag, city: location.city)
                             ?? 9,
                             isFallback: location.bortleClass == nil)
                         VStack(alignment: .leading, spacing: 2) {

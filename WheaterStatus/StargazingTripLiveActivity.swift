@@ -64,15 +64,16 @@ struct StargazingTripLiveActivityWidget: Widget {
 
     @ViewBuilder
     private func countdownLabel(state: StargazingTripAttributes.ContentState) -> some View {
+        let now = Date()
         if state.isFinished {
             Text("已结束")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-        } else if Date() < state.startDate {
-            Text(timerInterval: Date()...state.startDate, countsDown: true)
+        } else if now < state.startDate {
+            Text(timerInterval: now...max(now.addingTimeInterval(1), state.startDate), countsDown: true)
                 .font(.caption2.monospacedDigit())
         } else {
-            Text(timerInterval: Date()...max(state.endDate, Date().addingTimeInterval(1)), countsDown: true)
+            Text(timerInterval: now...max(now.addingTimeInterval(1), state.endDate), countsDown: true)
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.green)
         }
@@ -111,16 +112,17 @@ struct StargazingLockScreenView: View {
                     .foregroundStyle(theme.textSoft)
                     .lineLimit(1)
 
+                let now = Date()
                 if state.isFinished {
                     Text("观测窗口已结束")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(theme.textSoft)
-                } else if Date() < state.startDate {
+                } else if now < state.startDate {
                     HStack(spacing: 4) {
                         Text("距开始")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(theme.textSoft)
-                        Text(timerInterval: Date()...state.startDate, countsDown: true)
+                        Text(timerInterval: now...max(now.addingTimeInterval(1), state.startDate), countsDown: true)
                             .font(.system(size: 12, weight: .heavy, design: .rounded).monospacedDigit())
                             .foregroundStyle(theme.accent)
                             .frame(maxWidth: 130, alignment: .leading)
@@ -130,7 +132,7 @@ struct StargazingLockScreenView: View {
                         Text("观测中，距结束")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(theme.textSoft)
-                        Text(timerInterval: Date()...max(state.endDate, Date().addingTimeInterval(1)), countsDown: true)
+                        Text(timerInterval: now...max(now.addingTimeInterval(1), state.endDate), countsDown: true)
                             .font(.system(size: 12, weight: .heavy, design: .rounded).monospacedDigit())
                             .foregroundStyle(.green)
                             .frame(maxWidth: 130, alignment: .leading)

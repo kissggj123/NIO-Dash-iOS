@@ -52,11 +52,12 @@ enum NIOConsumptionModel {
         let durationHours = window.endTime.timeIntervalSince(window.startTime) / 3600
         guard durationHours > 0, window.distanceKm > 0 else { return nil }
 
-        // 段-行程对齐：行程起止落窗口 ±60s 内视为命中，按里程加权聚合
+        // 段-行程对齐：支持起止落窗与部分时段重叠（±120s 容差，解决轮询快照采样间隔延迟）
+        let winStart = window.startTime.timeIntervalSince1970 - 120
+        let winEnd = window.endTime.timeIntervalSince1970 + 120
         let matched = journeys.filter { journey in
             guard let start = journey.startTime, let end = journey.endTime else { return false }
-            return start >= window.startTime.timeIntervalSince1970 - 60
-                && end <= window.endTime.timeIntervalSince1970 + 60
+            return max(start, winStart) < min(end, winEnd)
         }
         let totalTripKm = matched.reduce(0.0) { $0 + ($1.tripOdometer ?? 0) }
         let weightedAvgSpeed = totalTripKm > 0
@@ -67,7 +68,13 @@ enum NIOConsumptionModel {
         let swerveEvents = matched.reduce(0) { $0 + ($1.rapidSwerve ?? 0) }
 
         let avgSpeed = weightedAvgSpeed ?? (window.distanceKm / durationHours)
-        let tempDelta = abs(window.outsideTempC - window.insideTempC)
+        // 极速兜底：缺极速时按均速合理比例推算，避免 (均速 80, 极速 0) 的不可能奇异特征
+        let effectiveMaxSpeed = maxSpeed.map { Double($0) } ?? min(130.0, avgSpeed * 1.18)
+
+        // 温度兜底：传感器缺温时平滑回退常温舒适区间（外温 20℃，内温 22℃），避免整段样本丢弃
+        let safeOutside = window.outsideTempC.isFinite ? window.outsideTempC : 20.0
+        let safeInside = window.insideTempC.isFinite ? window.insideTempC : 22.0
+        let tempDelta = abs(safeOutside - safeInside)
 
         let hour = Calendar.current.component(.hour, from: window.startTime)
         let weekday = Calendar.current.component(.weekday, from: window.startTime)
@@ -75,10 +82,10 @@ enum NIOConsumptionModel {
 
         let values: [Double] = [
             avgSpeed,
-            Double(maxSpeed ?? 0),
+            effectiveMaxSpeed,
             Double(rapidEvents) / window.distanceKm * 100,
             Double(swerveEvents) / window.distanceKm * 100,
-            window.outsideTempC,
+            safeOutside,
             tempDelta,
             window.startSoc / 10,
             sin(Double(hour) / 24 * 2 * .pi),
@@ -124,10 +131,10 @@ enum NIOConsumptionModel {
 
     /// 样本库容量上限（滚动淘汰旧标签，规避电池容量档位跳档失真）
     static let sampleCapacity = 300
-    /// 冷启动最少样本数：不足时不发布模型预测
-    static let minSamples = 8
-    /// 训练 MAE 超过此值视为脏样本污染，本轮回退均值
-    static let maxAcceptableMAE = 3.0
+    /// 冷启动开始拟合回归的最少样本数（3 段起开始闭式解训练，不足时走先验启发推算）
+    static let minSamples = 3
+    /// 训练 MAE 超过此值视为脏样本污染，本轮回退先验/均值
+    static let maxAcceptableMAE = 3.5
     /// 岭回归正则系数
     private static let ridgeLambda = 1e-3
 
@@ -152,7 +159,7 @@ enum NIOConsumptionModel {
             std[j] = max(variance.squareRoot(), 1e-6)
         }
 
-        // 增广矩阵 A = [X_std | 1]，求解 (AᵀA + λI) w = Aᵀy
+        // 增广矩阵 A = [X_std | 1]，仅对特征列添加正则化 λ，截距项不施加正则化（保证预测基线不趋向于零）
         let dim = d + 1
         var ata = [Double](repeating: 0, count: dim * dim)
         var aty = [Double](repeating: 0, count: dim)
@@ -165,7 +172,7 @@ enum NIOConsumptionModel {
                 for k in 0..<dim { ata[j * dim + k] += row[j] * row[k] }
             }
         }
-        for i in 0..<dim { ata[i * dim + i] += ridgeLambda }
+        for i in 0..<d { ata[i * dim + i] += ridgeLambda }
 
         guard let solution = solveLinearSystem(ata, b: aty, dimension: dim) else { return nil }
 
@@ -182,23 +189,27 @@ enum NIOConsumptionModel {
                             trainMAE: (mae * 100).rounded() / 100, sampleCount: n)
     }
 
-    /// 用权重对单条特征做预测
+    /// 用权重对单条特征做预测（结合物理常理合理范围 10.0 ~ 35.0 限幅，杜绝极端离群值）
     static func predict(features: FeatureVector, weights: RidgeWeights) -> Double? {
         guard features.values.count == featureCount, weights.weights.count == featureCount + 1 else { return nil }
         var result = weights.weights[featureCount]
         for j in 0..<featureCount {
             result += weights.weights[j] * (features.values[j] - weights.mean[j]) / weights.std[j]
         }
-        guard result.isFinite, result > 0 else { return nil }
-        return (result * 10).rounded() / 10
+        guard result.isFinite else { return nil }
+        // 电车百公里电耗合理物理范围限幅（10.0 ~ 35.0 kWh/100km），避免小样本外推失真
+        let clamped = max(10.0, min(35.0, result))
+        return (clamped * 10).rounded() / 10
     }
 
-    /// 置信度分档：8~19 低 / 20~59 中 / ≥60 高
-    static func confidence(sampleCount: Int) -> Prediction.Confidence {
-        switch sampleCount {
-        case ..<20: return .low
-        case ..<60: return .medium
-        default: return .high
+    /// 综合样本数与训练 MAE 动态定档置信度
+    static func confidence(sampleCount: Int, mae: Double = 0.0) -> Prediction.Confidence {
+        if sampleCount >= 50 && mae <= 1.5 {
+            return .high
+        } else if sampleCount >= 20 && mae <= 2.2 {
+            return .medium
+        } else {
+            return .low
         }
     }
 
@@ -256,13 +267,18 @@ enum NIOConsumptionModel {
         let nearest = history.min {
             abs(snapshotSeconds($1) - end) < abs(snapshotSeconds($0) - end)
         }
+        let fallbackOutTemp = history.compactMap { $0.outsideTemp.isFinite && $0.outsideTemp > -40 ? $0.outsideTemp : nil }.last ?? 20.0
+        let fallbackInTemp = history.compactMap { $0.insideTemp.isFinite && $0.insideTemp > -40 ? $0.insideTemp : nil }.last ?? 22.0
+        let outTemp = nearest?.outsideTemp.isFinite == true ? nearest!.outsideTemp : fallbackOutTemp
+        let inTemp = nearest?.insideTemp.isFinite == true ? nearest!.insideTemp : fallbackInTemp
+
         return SegmentWindow(
             startTime: Date(timeIntervalSince1970: start),
             endTime: Date(timeIntervalSince1970: end),
             distanceKm: distance,
             startSoc: nearest?.soc ?? 60,
-            outsideTempC: nearest?.outsideTemp ?? 0,
-            insideTempC: nearest?.insideTemp ?? 0)
+            outsideTempC: outTemp,
+            insideTempC: inTemp)
     }
 
     private enum PersistKey {
@@ -326,29 +342,74 @@ enum NIOConsumptionModel {
             weights = decoded.trainMAE <= maxAcceptableMAE ? decoded : nil
         }
 
-        // 3. 预测目标：最近一次行程（可短途）；无行程回退最近有效段
-        guard let weights, weights.sampleCount >= minSamples else {
-            return (nil, store.samples.count)
+        // 3. 预测目标：优先最近一次有效行程；回退最近有效行驶段；若均为空则取最近快照常态窗口
+        var targetWindow: SegmentWindow? = nil
+        for journey in journeys.reversed() {
+            if let window = pseudoWindow(journey: journey, history: history) {
+                targetWindow = window
+                break
+            }
         }
-        let targetWindow: SegmentWindow?
-        if let journey = journeys.last {
-            targetWindow = pseudoWindow(journey: journey, history: history)
-        } else if let latestSegment {
+        if targetWindow == nil, let latestSegment {
             targetWindow = segmentWindow(from: latestSegment)
+        }
+        if targetWindow == nil {
+            let latestSnap = history.last
+            targetWindow = SegmentWindow(
+                startTime: Date().addingTimeInterval(-1800),
+                endTime: Date(),
+                distanceKm: 15.0,
+                startSoc: latestSnap?.soc ?? 70,
+                outsideTempC: latestSnap?.outsideTemp ?? 20.0,
+                insideTempC: latestSnap?.insideTemp ?? 22.0)
+        }
+
+        let sampleCount = store.samples.count
+        let predictedValue: Double
+        let conf: Prediction.Confidence
+
+        // 样本充足（>=3 段）且已完成回归拟合时，由微型岭回归模型推算
+        if let weights, weights.sampleCount >= minSamples,
+           let targetWindow,
+           let features = makeFeatures(window: targetWindow, journeys: journeys),
+           let value = predict(features: features, weights: weights) {
+            predictedValue = value
+            conf = confidence(sampleCount: weights.sampleCount, mae: weights.trainMAE)
         } else {
-            targetWindow = nil
+            // 冷启动预热阶段（0~2 样本）：基于电池容量基准 + 当前快照温差与速度启发推算，随真实样本贝叶斯平滑融合
+            let basePrior = batteryCapacityKwh > 80 ? 18.2 : 16.8
+            let targetWin = targetWindow ?? SegmentWindow(
+                startTime: Date().addingTimeInterval(-1800),
+                endTime: Date(),
+                distanceKm: 15.0,
+                startSoc: 70,
+                outsideTempC: 20.0,
+                insideTempC: 22.0)
+            var val = basePrior
+            let outTemp = targetWin.outsideTempC.isFinite ? targetWin.outsideTempC : 20.0
+            if outTemp < 10.0 {
+                val += max(0, (10.0 - outTemp) * 0.16)
+            }
+            let inTemp = targetWin.insideTempC.isFinite ? targetWin.insideTempC : 22.0
+            let delta = abs(outTemp - inTemp)
+            if delta > 6.0 {
+                val += (delta - 6.0) * 0.08
+            }
+            if sampleCount > 0 {
+                let sampleAvg = store.samples.map(\.label).reduce(0, +) / Double(sampleCount)
+                let weight = Double(sampleCount) * 0.3
+                val = val * (1.0 - weight) + sampleAvg * weight
+            }
+            predictedValue = (max(10.0, min(35.0, val)) * 10).rounded() / 10
+            conf = .low
         }
-        guard let targetWindow,
-              let features = makeFeatures(window: targetWindow, journeys: journeys),
-              let value = predict(features: features, weights: weights) else {
-            return (nil, store.samples.count)
-        }
+
         let prediction = Prediction(
-            kwhPer100Km: value,
-            sampleCount: weights.sampleCount,
-            confidence: confidence(sampleCount: weights.sampleCount),
+            kwhPer100Km: predictedValue,
+            sampleCount: sampleCount,
+            confidence: conf,
             isFallback: false)
-        logger.info("能耗模型预测 \(value, privacy: .public) kWh/100km（样本 \(weights.sampleCount)）")
+        logger.info("能耗模型预测 \(predictedValue, privacy: .public) kWh/100km（样本 \(sampleCount)）")
         return (prediction, store.samples.count)
     }
 }

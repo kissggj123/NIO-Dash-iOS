@@ -297,13 +297,62 @@ enum StargazingLocalAstronomy {
 
     // MARK: - Bortle 光污染静态地图值（无免费实时 API）
 
-    /// 按观测点名匹配常用静态值（安吉 3 / 崇明 4 / 南汇嘴 6）
-    static func bortleFallback(locationName: String) -> Int? {
-        let text = locationName.lowercased()
-        if text.contains("安吉") || text.contains("天池") { return 3 }
-        if text.contains("崇明") || text.contains("东滩") { return 4 }
-        if text.contains("南汇") || text.contains("嘴") { return 6 }
-        if text.contains("佘山") || text.contains("滨海") { return 7 }
+    /// 按观测点名、标签、城市综合匹配静态暗空等级（覆盖全国主流观星圣地与暗夜保护区）
+    static func bortleFallback(locationName: String, tag: String? = nil, city: String? = nil) -> Int? {
+        let combined = "\(locationName) \(tag ?? "") \(city ?? "")".lowercased()
+
+        // 1. 极致暗空保护区 / 天文台台址 / 荒漠高原 (Bortle 1 - 2)
+        if combined.contains("阿里") || combined.contains("冷湖") || combined.contains("噶尔")
+            || combined.contains("双湖") || combined.contains("纳木错") || combined.contains("黑竹沟")
+            || combined.contains("巴丹吉林") || combined.contains("腾格里") || combined.contains("大柴旦")
+            || combined.contains("翡翠湖") || combined.contains("茫崖") || combined.contains("赛里木湖")
+            || combined.contains("可可西里") || combined.contains("暗夜保护区") || combined.contains("暗夜公园") {
+            return 2
+        }
+
+        // 2. 优质山区暗空 / 观星摄影胜地 (Bortle 3)
+        if combined.contains("安吉") || combined.contains("天荒坪") || combined.contains("天池")
+            || combined.contains("天目山") || combined.contains("大明山") || combined.contains("四明山")
+            || combined.contains("括苍山") || combined.contains("莫干山") || combined.contains("七星岭")
+            || combined.contains("雾灵山") || combined.contains("塞罕坝") || combined.contains("乌兰布统")
+            || combined.contains("抚仙湖") || combined.contains("长白山") || combined.contains("千岛湖")
+            || combined.contains("神农架") || combined.contains("牯牛降") || combined.contains("梵净山")
+            || combined.contains("太白山") || combined.contains("牛背山") || combined.contains("高山营地") {
+            return 3
+        }
+
+        // 3. 远郊海岛 / 乡村原野 (Bortle 4)
+        if combined.contains("崇明") || combined.contains("东滩") || combined.contains("嵊泗")
+            || combined.contains("花鸟岛") || combined.contains("枸杞岛") || combined.contains("岱山")
+            || combined.contains("舟山") || combined.contains("象山") || combined.contains("密云")
+            || combined.contains("金海湖") || combined.contains("野三坡") || combined.contains("怀来")
+            || combined.contains("兴隆") || combined.contains("延庆") || combined.contains("雁栖湖")
+            || combined.contains("海岛暗夜") || combined.contains("湿地") {
+            return 4
+        }
+
+        // 4. 郊野过渡区 (Bortle 5)
+        if combined.contains("临安") || combined.contains("富阳") || combined.contains("奉化")
+            || combined.contains("宁海") || combined.contains("桐庐") || combined.contains("淳安")
+            || combined.contains("昌平") || combined.contains("怀柔") || combined.contains("门头沟")
+            || combined.contains("青浦") || combined.contains("淀山湖") {
+            return 5
+        }
+
+        // 5. 郊区海滨 / 明亮郊区 (Bortle 6)
+        if combined.contains("南汇") || combined.contains("嘴") || combined.contains("滴水湖")
+            || combined.contains("海湾") || combined.contains("金山卫") || combined.contains("临港")
+            || combined.contains("城桥") || combined.contains("外冈") {
+            return 6
+        }
+
+        // 6. 近郊高光害 (Bortle 7)
+        if combined.contains("佘山") || combined.contains("滨海") || combined.contains("松江")
+            || combined.contains("嘉定") || combined.contains("昆山") || combined.contains("太仓")
+            || combined.contains("吴江") || combined.contains("萧山") || combined.contains("余杭") {
+            return 7
+        }
+
         return nil
     }
 }

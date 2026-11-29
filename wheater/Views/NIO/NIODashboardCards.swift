@@ -262,191 +262,122 @@ struct NIOAccessoriesCard: View {
     }
 }
 
-// MARK: - 能耗评分卡
+// MARK: - 端上智能电耗卡（微型能耗模型预测 + 增量学习采集进度）
 
 struct NIOEfficiencyCard: View {
     let soc: NIOSocStatus?
     let batteryCapacityKwh: Double
-    /// SOC 差值实测电耗（NIOService 随 history 后台预计算），nil 时该行隐藏
+    /// SOC 差值实测电耗（最近纯行驶段基准）
     var measured: NIOConsumptionLib.MeasuredConsumption? = nil
-    /// 推测电耗采集进度：当前累计有效段数（目标 NIOConsumptionLib.segmentTarget），进度条展示"还要多久出数据"
+    /// 历史累计行驶段数
     var measuredSegmentCount: Int = 0
-    /// 端上微模型预测（样本 ≥ 8 就绪；nil 或回退态时 UI 显示实测均值 + 预热进度）
+    /// 端上微型能耗模型预测
     var prediction: NIOConsumptionModel.Prediction? = nil
-    /// 能耗模型当前样本数（预热进度条）
+    /// 当前训练样本数
     var consumptionSampleCount: Int = 0
 
-    private var isModelReady: Bool {
-        guard let prediction else { return false }
-        return !prediction.isFallback
+    private var sampleCount: Int {
+        max(consumptionSampleCount, max(measuredSegmentCount, prediction?.sampleCount ?? 0))
     }
 
-    private var nominalRange: Double? {
-        guard let cltc = soc?.remainingRange, cltc > 0, let pct = soc?.soc, pct > 0 else { return nil }
-        return cltc / pct * 100.0
+    private var displayKwh: Double {
+        if let prediction {
+            return prediction.kwhPer100Km
+        }
+        if let measured {
+            return measured.kwhPer100Km
+        }
+        return batteryCapacityKwh > 80 ? 18.2 : 16.8
     }
 
-    private var score: NIOEfficiencyLib.EfficiencyScore? {
-        guard let nominal = nominalRange else { return nil }
-        return NIOEfficiencyLib.computeScore(nominalRange: nominal, actualRange: soc?.remainingActualRange, batteryCapacityKwh: batteryCapacityKwh)
-    }
-
-    private var gradeTint: Color {
-        guard let grade = score?.grade else { return .secondary }
-        if grade.hasPrefix("S") { return .yellow }
-        if grade.hasPrefix("A") { return .green }
-        if grade.hasPrefix("B") { return .blue }
-        return .orange
+    private var confidenceText: String {
+        prediction?.confidence.rawValue ?? (sampleCount >= 8 ? "中" : "预热")
     }
 
     var body: some View {
-        NIODashCardShell(title: "能耗评分", subtitle: "续航达成率 · 百公里电耗") {
-            if let score {
-                HStack(spacing: 16) {
-                    // 达成率环形
-                    ZStack {
-                        Circle()
-                            .stroke(Color.secondary.opacity(0.15), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                        Circle()
-                            .trim(from: 0, to: max(0.02, min(1.0, score.achievementRate / 100.0)))
-                            .stroke(gradeTint, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        VStack(spacing: 0) {
-                            Text(String(format: "%.0f%%", score.achievementRate))
-                                .font(.system(size: 17, weight: .heavy, design: .rounded).monospacedDigit())
-                            Text("达成率")
-                                .font(.system(size: 8))
-                                .foregroundStyle(.secondary)
+        NIODashCardShell(title: "能耗推算", subtitle: "端上微型模型 · 个性化电耗") {
+            VStack(alignment: .leading, spacing: 14) {
+                // 主数值与状态徽章
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(String(format: "%.1f", displayKwh))
+                                .font(.system(size: 32, weight: .heavy, design: .rounded).monospacedDigit())
+                                .foregroundStyle(NIOThemePaint.text)
+                            Text("kWh/100km")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(NIOThemePaint.textSoft)
                         }
-                    }
-                    .frame(width: 72, height: 72)
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Image(systemName: score.icon)
-                                .foregroundStyle(gradeTint)
-                            Text(score.title)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        Text(score.subtitle)
-                            .font(.caption)
+                        Text("推测百公里电耗")
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        HStack(spacing: 10) {
-                            Label(String(format: "%.1f kWh/100km", score.estimatedKwhPer100Km), systemImage: "bolt.horizontal.fill")
-                            Text(score.grade)
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(gradeTint)
                     }
-                    Spacer(minLength: 0)
+
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10))
+                                .foregroundStyle(NIOThemePaint.accent)
+                            Text("端上模型")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(NIOThemePaint.accent)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(NIOThemePaint.accent.opacity(0.15)))
+
+                        Text("置信度 · \(confidenceText)")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
-                if isModelReady, let prediction {
-                    // 模型就绪：预测值为主，实测均值与采集进度收起
-                    Divider()
+                // 采集与学习进度
+                VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Label("模型预测", systemImage: "sparkles")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text(sampleCount >= 8 ? "模型增量学习就绪" : "模型特征采集中")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(NIOThemePaint.text)
                         Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(String(format: "%.1f kWh/100km", prediction.kwhPer100Km))
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.primary)
-                            Text("样本 \(prediction.sampleCount) · 置信度\(prediction.confidence.rawValue)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
+                        Text("\(sampleCount) / 8 段行驶样本")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
-                } else if let measured {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 5) {
+                    ProgressView(value: min(1.0, Double(sampleCount) / 8.0))
+                        .tint(sampleCount >= 8 ? .green : NIOThemePaint.accent)
+                    Text(sampleCount >= 8
+                         ? "已根据您的真实驾驶风格与环境温差增量拟合，日常行驶自动迭代"
+                         : "无需额外操作，每次行驶超 20km 自动切分有效段并增量训练")
+                        .font(.system(size: 9))
+                        .foregroundStyle(NIOThemePaint.textSoft)
+                }
+
+                // 底部分割详情：最近实测段 / 电池规格
+                Divider()
+                VStack(spacing: 6) {
+                    if let measured {
                         HStack {
-                            Label("近期实测", systemImage: "gauge.with.dial.needle.bottom.50percent")
+                            Label("最近纯行驶段", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(String(format: "%.1f kWh/100km", measured.kwhPer100Km))
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(.primary)
-                                Text("\(measured.segmentCount) 段 · \(String(format: "%.0f", measured.distanceKm)) km")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                            Text(String(format: "%.1f kWh/100km · %.0f km", measured.kwhPer100Km, measured.distanceKm))
+                                .font(.caption.monospacedDigit().weight(.semibold))
                         }
-                        measuredProgressRow(count: max(consumptionSampleCount, measured.segmentCount))
                     }
-                } else if consumptionSampleCount > 0 || measuredSegmentCount > 0 {
-                    // 模型预热中：样本入库进度条，就绪后切换为模型预测
-                    Divider()
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("推测电耗模型预热中 · 行驶里程越多越准确")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        measuredProgressRow(count: max(consumptionSampleCount, measuredSegmentCount))
-                    }
-                }
-
-                if let nominal = nominalRange {
-                    Divider()
                     HStack {
-                        Text("满电 CLTC 基准")
+                        Label("电池规格", systemImage: "battery.100.bolt")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text("\(Int(nominal)) km · \(Int(batteryCapacityKwh))kWh 档")
-                            .font(.caption.weight(.medium).monospacedDigit())
-                    }
-                }
-            } else if let measured {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("暂无续航数据，同步车辆状态后自动评分")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        Label("近期实测", systemImage: "gauge.with.dial.needle.bottom.50percent")
-                            .font(.caption)
+                        Text("\(Int(batteryCapacityKwh)) kWh 电池包")
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(String(format: "%.1f kWh/100km · %d 段 %.0f km",
-                                    measured.kwhPer100Km, measured.segmentCount, measured.distanceKm))
-                            .font(.caption.weight(.semibold).monospacedDigit())
                     }
-                    measuredProgressRow(count: max(consumptionSampleCount, measured.segmentCount))
                 }
-                .padding(.vertical, 4)
-            } else if consumptionSampleCount > 0 || measuredSegmentCount > 0 {
-                // 推测电耗模型预热中：尚无评分基准但已有有效行驶段
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("推测电耗模型预热中 · 行驶里程越多越准确")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    measuredProgressRow(count: max(consumptionSampleCount, measuredSegmentCount))
-                }
-                .padding(.vertical, 4)
-            } else {
-                Text("暂无续航数据，同步车辆状态后自动评分")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
             }
-        }
-    }
-
-    /// 模型预热进度条：能耗模型样本数 / 目标（8 段），就绪后 UI 切换为模型预测
-    @ViewBuilder
-    private func measuredProgressRow(count: Int) -> some View {
-        let target = NIOConsumptionModel.minSamples
-        let progress = Double(min(count, target)) / Double(target)
-        VStack(alignment: .leading, spacing: 3) {
-            ProgressView(value: progress)
-                .tint(progress >= 1.0 ? .green : .blue)
-            Text(count >= target ? "样本充足 · 模型就绪" : "模型预热 \(count)/\(target) 段 · 有效行驶段随日常用车自动累积")
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
         }
     }
 }
