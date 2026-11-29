@@ -632,6 +632,7 @@ struct StargazingTripDetailView: View {
     @State private var compRadiantAlt = 45.0
     @State private var compBortle = 4
     @State private var compLoaded = false
+    @State private var autoCompletionApplied = false
 
     private static let moonPhaseOptions = [
         ("new_moon", "🌑 新月"), ("waxing_crescent", "🌒 娥眉月"),
@@ -647,7 +648,7 @@ struct StargazingTripDetailView: View {
             Label("缺失字段补全", systemImage: "slider.horizontal.3")
                 .font(.subheadline.bold())
                 .foregroundStyle(NIOThemePaint.text)
-            Text("JSON 中缺失：\(completionFields.joined(separator: "、"))。补全后会保存为解析规则，再次导入同 event_id 自动应用。")
+            Text("JSON 中缺失：\(completionFields.joined(separator: "、"))。月光 / Bortle / 常见流星雨 ZHR 已按天文计算与规则库自动回填；下方仅列出无法可靠推算的字段，需要手动确认。")
                 .font(.caption2)
                 .foregroundStyle(NIOThemePaint.textSoft)
 
@@ -709,7 +710,60 @@ struct StargazingTripDetailView: View {
                 .overlay(NIOThemePaint.cardSheen)
         )
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(NIOThemePaint.warm.opacity(0.5), lineWidth: 1))
-        .onAppear(perform: loadCompletionDefaults)
+        .onAppear {
+            autoApplyInferredCompletion()
+            loadCompletionDefaults()
+        }
+    }
+
+    /// 智能补全：可推算字段（月光 / Bortle / 常见流星雨 ZHR）直接自动回填，
+    /// 无需手动确认；结果仍按 event_id 存入解析规则库
+    private func autoApplyInferredCompletion() {
+        guard !autoCompletionApplied else { return }
+        autoCompletionApplied = true
+        var completion: [String: Any] = [:]
+        var labels: [String] = []
+
+        if trip.moonInterference == nil {
+            let referenceDate = trip.startDate ?? trip.importedAt
+            let phase = StargazingLocalAstronomy.moonPhase(date: referenceDate)
+            completion["moon_interference"] = [
+                "phase": phase.phaseName.lowercased().replacingOccurrences(of: " ", with: "_"),
+                "illumination_pct_at_peak": (phase.illuminationFraction * 100).rounded(),
+            ]
+            labels.append("月光")
+        }
+        if trip.primaryLocation?.bortleClass == nil,
+           let location = trip.primaryLocation,
+           let bortle = StargazingLocalAstronomy.bortleFallback(locationName: location.name) {
+            completion["recommended_locations"] = trip.recommendedLocations.map { loc in
+                ["id": loc.id, "name": loc.name,
+                 "coordinates": ["lat": loc.lat, "lng": loc.lng],
+                 "bortle_class": loc == trip.primaryLocation ? bortle : (loc.bortleClass ?? bortle)]
+            }
+            labels.append("Bortle")
+        }
+        if trip.type?.lowercased().contains("meteor") == true, trip.zhr == nil,
+           let zhr = Self.inferredZHR(for: trip.name) {
+            completion["zhr"] = zhr
+            labels.append("ZHR")
+        }
+        guard !completion.isEmpty else { return }
+        if store.applyCompletion(completion, to: trip) {
+            store.importNotice = .init(
+                text: "已自动补全 \(labels.joined(separator: "、"))（天文推算 / 规则库），并记住解析规则",
+                isError: false)
+        }
+    }
+
+    /// 常见流星雨 ZHR 静态表（IMO 标准值，按事件名匹配）
+    private static func inferredZHR(for name: String) -> Int? {
+        let table: [(keyword: String, zhr: Int)] = [
+            ("双子座", 120), ("象限仪", 110), ("英仙", 100), ("狮子座", 100),
+            ("猎户", 20), ("天琴", 18), ("宝瓶", 30), ("金牛座", 10), ("小熊", 10),
+        ]
+        for entry in table where name.contains(entry.keyword) { return entry.zhr }
+        return nil
     }
 
     private func loadCompletionDefaults() {
@@ -1015,6 +1069,17 @@ struct StargazingTripDetailView: View {
                                location: trip.primaryLocation)
                 .frame(height: 190)
                 .frame(maxWidth: .infinity)
+            // 当前辐射点标注：放罗盘外用原生 Text 展示，避免 Canvas 内文字与圆心读数/圆点重叠
+            let (currentRadiant, radiantLabel) = RadiantCompassView.currentPosition(
+                entries: resolvedAltazTimeline,
+                equatorial: trip.radiant?.equatorial,
+                location: trip.primaryLocation)
+            Text(radiantLabel)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle((currentRadiant.altDeg ?? 0) < 0
+                                 ? NIOThemePaint.textSoft
+                                 : Color.orange)
+                .frame(maxWidth: .infinity)
             let altaz = resolvedAltazTimeline
             if !altaz.isEmpty {
                 ForEach(altaz) { entry in
@@ -1022,7 +1087,9 @@ struct StargazingTripDetailView: View {
                         Text(entry.timeLocal ?? "")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(NIOThemePaint.text)
-                            .frame(width: 96, alignment: .leading)
+                            .frame(width: 110, alignment: .leading)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Text("高 \(entry.altDeg.map { String(format: "%.0f", $0) } ?? "—")°")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(NIOThemePaint.textSoft)
@@ -1498,9 +1565,9 @@ struct RadiantCompassView: View {
             context.fill(horizon, with: .color(.blue.opacity(0.04)))
 
             // 当前辐射点位置：赤经赤纬本地计算优先，其次时间轴插值
-            let (current, currentLabel) = Self.currentPosition(entries: entries,
-                                                               equatorial: equatorial,
-                                                               location: location)
+            let (current, _) = Self.currentPosition(entries: entries,
+                                                    equatorial: equatorial,
+                                                    location: location)
             if entries.count >= 2 {
                 var track = Path()
                 let sorted = entries.compactMap { $0.date }.sorted()
@@ -1527,10 +1594,7 @@ struct RadiantCompassView: View {
             let dot = Path(ellipseIn: CGRect(x: currentPoint.x - 6, y: currentPoint.y - 6,
                                              width: 12, height: 12))
             context.fill(dot, with: .color(glowColor))
-            context.draw(
-                Text(currentLabel)
-                    .font(.system(size: 10, weight: .heavy)).foregroundColor(glowColor),
-                at: CGPoint(x: currentPoint.x, y: currentPoint.y + 22))
+            // 位置标注不再画进 Canvas（会与圆心读数重叠错位），改由罗盘下方 Text 展示
 
             // 圆心信息读数：当前高度/方位 + 状态（白圈不再空白）
             let alt = current.altDeg ?? 0

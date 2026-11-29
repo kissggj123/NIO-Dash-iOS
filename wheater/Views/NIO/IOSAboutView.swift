@@ -687,11 +687,23 @@ struct NIOAboutRelease {
 
 enum NIOAboutReleases {
     static let all: [NIOAboutRelease] = [
+        // v5.13.0
+        NIOAboutRelease(
+            version: "v5.13.0 (Build 2826)",
+            date: "2026-11",
+            isLatest: true,
+            items: [
+                ("🔭 观星行程", [
+                    "🪄 智能字段补全：月光（本地月相计算）/ Bortle（观测点规则库）/ 常见流星雨 ZHR（IMO 静态表）进详情页自动回填，无需手动确认",
+                    "📐 辐射点罗盘错位修复：当前位置标注移出罗盘绘区，不再与圆心读数重叠",
+                    "📏 时间轴时间列加宽防换行，底部时刻不再挤压布局"
+                ])
+            ]),
         // v5.12.0
         NIOAboutRelease(
             version: "v5.12.0 (Build 2824)",
             date: "2026-11",
-            isLatest: true,
+            isLatest: false,
             items: [
                 ("🔗 跨设备连通性自愈", [
                     "🧬 签名算法自动回退：恢复备份到新设备后，若签名算法与 Token 配对不符被拒（401/403），自动用备选算法重试并记住正确配置，无需手动改设置",

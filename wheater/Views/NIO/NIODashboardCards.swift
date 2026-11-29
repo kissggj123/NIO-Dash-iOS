@@ -353,6 +353,15 @@ struct NIOEfficiencyCard: View {
                         }
                         measuredProgressRow(count: measured.segmentCount)
                     }
+                } else if measuredSegmentCount > 0 {
+                    // 已有评分但实测电耗尚未就绪：同样展示采集进度，让用户知道"还要多久出数据"
+                    Divider()
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("推测电耗采集中 · 行驶里程越多越准确")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        measuredProgressRow(count: measuredSegmentCount)
+                    }
                 }
 
                 if let nominal = nominalRange {
