@@ -27,9 +27,38 @@ struct NIOReleaseOnboardingView: View {
 
     private var release: NIOAboutRelease? { NIOAboutReleases.all.first }
 
+    /// 时光机彩蛋：连点 3 次图标进入历史版本回顾（复古老照片滤镜 + 卷号标注），
+    /// 每次再连点 3 次往前翻一卷，翻到最早一卷后再连点回到现在
+    @State private var timeMachineIndex: Int? = nil
+    @State private var iconTapCount = 0
+
+    /// 时光机激活时展示对应历史卷；否则展示最新版
+    private var displayRelease: NIOAboutRelease? {
+        if let index = timeMachineIndex, NIOAboutReleases.all.indices.contains(index) {
+            return NIOAboutReleases.all[index]
+        }
+        return release
+    }
+
+    private var isTimeMachine: Bool { timeMachineIndex != nil }
+
+    /// 连点图标 3 次 = 彩蛋触发：进入时光机或向前翻一卷；翻到尽头回到现在
+    private func handleIconTap() {
+        iconTapCount += 1
+        guard iconTapCount >= 3 else { return }
+        iconTapCount = 0
+        let total = NIOAboutReleases.all.count
+        if let index = timeMachineIndex {
+            let next = index + 1
+            timeMachineIndex = next < total ? next : nil
+        } else if total > 1 {
+            timeMachineIndex = 1
+        }
+    }
+
     var body: some View {
         ZStack {
-            // 主题色背景 + 极光光晕
+            // 主题色背景 + 极光光晕（时光机激活时整体降饱和，复古老照片氛围）
             Color(hex: token.backgroundPrimary).ignoresSafeArea()
             RadialGradient(
                 colors: [gradientStart.opacity(0.35), .clear],
@@ -47,9 +76,19 @@ struct NIOReleaseOnboardingView: View {
                     .opacity(appeared ? 1 : 0)
                     .scaleEffect(appeared ? 1 : 0.92)
 
-                if let release {
+                if let release = displayRelease {
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 16) {
+                            if isTimeMachine {
+                                // 时光机卷号标注
+                                Label("时光机回顾 · 第 \((timeMachineIndex ?? 0) + 1) 卷 · 连点图标翻页",
+                                      systemImage: "clock.arrow.circlepath")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(accent)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(accent.opacity(0.12)))
+                            }
                             ForEach(release.items.indices, id: \.self) { idx in
                                 let item = release.items[idx]
                                 VStack(alignment: .leading, spacing: 8) {
@@ -90,8 +129,11 @@ struct NIOReleaseOnboardingView: View {
 
                 Spacer(minLength: 12)
 
-                Button(action: onDismiss) {
-                    Text(isWelcome ? "开始体验" : "看看更新了什么")
+                Button(action: {
+                    // 时光机中先"回到现在"，再点一次才真正关闭
+                    if isTimeMachine { timeMachineIndex = nil } else { onDismiss() }
+                }) {
+                    Text(isTimeMachine ? "回到现在" : (isWelcome ? "开始体验" : "看看更新了什么"))
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -112,6 +154,8 @@ struct NIOReleaseOnboardingView: View {
             guard !appeared else { return }
             appeared = true
         }
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: timeMachineIndex)
+        .saturation(isTimeMachine ? 0.35 : 1) // 时光机复古老照片滤镜
         .transition(.opacity)
     }
 
@@ -134,6 +178,7 @@ struct NIOReleaseOnboardingView: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(gradientStart.opacity(0.55), lineWidth: 1.5)
             )
+            .onTapGesture(count: 3) { handleIconTap() } // 彩蛋入口
             .shadow(color: glow.opacity(0.5), radius: 10, y: 4)
             Text(isWelcome ? "欢迎来到蔚来看板" : "蔚来看板已更新")
                 .font(.title.weight(.heavy))

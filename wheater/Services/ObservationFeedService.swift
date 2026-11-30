@@ -22,8 +22,17 @@ final class ObservationFeedService: ObservableObject {
     @Published private(set) var lastCheckedAt: Date?
     /// 当前数据源版本（schema_version 整串）
     @Published private(set) var feedVersion: String
+    /// 数据生成时间（远端 generated_at，转本地时间展示）
+    @Published private(set) var generatedAt: Date?
     /// 更新日志全文（跟随数据更新拉取，纯文本直接展示）
     @Published private(set) var changelogText: String?
+
+    /// 单次检查结果（手动检查的 UI 反馈依据）
+    enum FeedCheckOutcome {
+        case updated   // 新数据已入库
+        case upToDate  // 远端无更新
+        case failed    // 网络/解析失败，沿用本地缓存
+    }
 
     private var monitorTask: Task<Void, Never>?
     private var savedETag: String
@@ -31,6 +40,7 @@ final class ObservationFeedService: ObservableObject {
     private enum Keys {
         static let etag = "observation_feed_etag"
         static let version = "observation_feed_version"
+        static let generatedAt = "observation_feed_generated_at"
         static let changelog = "observation_feed_changelog"
         static let lastCheck = "observation_feed_last_check"
     }
@@ -38,6 +48,7 @@ final class ObservationFeedService: ObservableObject {
     private init() {
         let defaults = UserDefaults.standard
         feedVersion = defaults.string(forKey: Keys.version) ?? ""
+        generatedAt = defaults.object(forKey: Keys.generatedAt) as? Date
         changelogText = defaults.string(forKey: Keys.changelog)
         savedETag = defaults.string(forKey: Keys.etag) ?? ""
         lastCheckedAt = defaults.object(forKey: Keys.lastCheck) as? Date
@@ -61,9 +72,10 @@ final class ObservationFeedService: ObservableObject {
         monitorTask = nil
     }
 
-    /// 手动触发一次检查（UI 可直接调用）
-    func checkNow() async {
-        guard !isChecking else { return }
+    /// 手动触发一次检查（UI 可直接调用），返回检查结果供 UI 反馈
+    @discardableResult
+    func checkNow() async -> FeedCheckOutcome {
+        guard !isChecking else { return .upToDate }
         isChecking = true
         defer { isChecking = false }
         lastCheckedAt = Date()
@@ -72,15 +84,15 @@ final class ObservationFeedService: ObservableObject {
         let remoteETag = await fetchETag()
         // 1. ETag 一致 → 无更新，直接用本地缓存
         if let remoteETag, !savedETag.isEmpty, remoteETag == savedETag {
-            return
+            return .upToDate
         }
         // 2. 全量拉取（cache-buster 绕过 CDN 缓存）
-        guard let rawText = await fetchText(Self.feedURL) else { return } // 网络失败：静默保留缓存
+        guard let rawText = await fetchText(Self.feedURL) else { return .failed } // 网络失败：静默保留缓存
 
         // 3. 解析版本：缺失视为无效数据，保留缓存
         guard let version = Self.schemaVersion(of: rawText) else {
             logger.warning("数据源 JSON 缺 schema_version，忽略本次内容")
-            return
+            return .failed
         }
         if version == feedVersion {
             // 内容没变，仅 ETag 漂移：只记住新 ETag
@@ -88,13 +100,18 @@ final class ObservationFeedService: ObservableObject {
                 savedETag = remoteETag
                 UserDefaults.standard.set(remoteETag, forKey: Keys.etag)
             }
-            return
+            return .upToDate
         }
         // 4. 入库：走既有智能导入（events 包裹识别、按 event_id 去重合并、缺失字段保留旧档）
         do {
             let count = try StargazingTripStore.shared.importJSON(rawText)
             feedVersion = version
             UserDefaults.standard.set(version, forKey: Keys.version)
+            // 数据生成时间（generated_at）落盘，观星页信息条展示
+            if let generated = Self.generatedAt(of: rawText) {
+                generatedAt = generated
+                UserDefaults.standard.set(generated, forKey: Keys.generatedAt)
+            }
             if let remoteETag {
                 savedETag = remoteETag
                 UserDefaults.standard.set(remoteETag, forKey: Keys.etag)
@@ -107,9 +124,25 @@ final class ObservationFeedService: ObservableObject {
                 changelogText = log
                 UserDefaults.standard.set(log, forKey: Keys.changelog)
             }
+            return .updated
         } catch {
             // 解析失败：保留缓存，记录版本不变
             logger.error("数据源 \(version, privacy: .public) 解析入库失败：\(error.localizedDescription, privacy: .public)")
+            return .failed
+        }
+    }
+
+    /// 手动检查入口（观星页刷新按钮调用）：复用 importNotice 横幅反馈结果
+    func manualCheckWithFeedback() async {
+        let outcome = await checkNow()
+        let store = StargazingTripStore.shared
+        switch outcome {
+        case .updated:
+            store.importNotice = .init(text: "云端数据源已更新：\(feedVersion)", isError: false)
+        case .upToDate:
+            store.importNotice = .init(text: "已是最新数据（无更新）", isError: false)
+        case .failed:
+            store.importNotice = .init(text: "检查更新失败，已保留本地缓存", isError: true)
         }
     }
 
@@ -151,5 +184,36 @@ final class ObservationFeedService: ObservableObject {
               let version = obj["schema_version"] as? String,
               !version.isEmpty else { return nil }
         return version
+    }
+
+    /// 从 JSON 文本提取顶层 generated_at（宽容解析：ISO8601 / 北京时间文本 / Unix 秒或毫秒）
+    nonisolated static func generatedAt(of raw: String) -> Date? {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard let value = obj["generated_at"] else { return nil }
+        if let number = value as? NSNumber, number.doubleValue > 1_000_000_000 {
+            let seconds = number.doubleValue > 1e12 ? number.doubleValue / 1000 : number.doubleValue
+            return Date(timeIntervalSince1970: seconds)
+        }
+        guard let text = value as? String, !text.isEmpty else { return nil }
+        if let seconds = Double(text), seconds > 1_000_000_000 {
+            return Date(timeIntervalSince1970: seconds > 1e12 ? seconds / 1000 : seconds)
+        }
+        let beijing = TimeZone(identifier: "Asia/Shanghai")
+        let formats: [(String, TimeZone?)] = [
+            ("yyyy-MM-dd'T'HH:mm:ssXXXX", nil),
+            ("yyyy-MM-dd'T'HH:mm:ssZ", nil),
+            ("yyyy-MM-dd HH:mm:ss", beijing),
+            ("yyyy-MM-dd HH:mm", beijing),
+            ("yyyy/MM/dd HH:mm", beijing),
+        ]
+        for (format, zone) in formats {
+            let formatter = DateFormatter()
+            formatter.dateFormat = format
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            if let zone { formatter.timeZone = zone }
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
     }
 }

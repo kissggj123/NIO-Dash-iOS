@@ -741,13 +741,19 @@ final class StargazingTripActivityManager: ObservableObject {
         await activity.update(using: newState)
     }
 
-    /// 主题换装：App 内切换主题后，热更新正在展示的实时活动配色
+    /// 主题换装：App 内切换主题后，热更新所有正在展示的观星实时活动配色。
+    /// 遍历系统活动而非仅持有引用：App 重启后 activity 可能为 nil（未重新发现），
+    /// 只更新引用会漏掉已在岛上展示的活动。
     func updateTheme(_ themeRaw: String?) async {
-        guard let activity else { return }
-        var state = activity.contentState
-        guard state.themeRaw != themeRaw else { return }
-        state.themeRaw = themeRaw
-        await activity.update(ActivityContent(state: state, staleDate: state.endDate.addingTimeInterval(600)))
+        for running in Activity<StargazingTripAttributes>.activities {
+            var state = running.contentState
+            guard state.themeRaw != themeRaw else { continue }
+            state.themeRaw = themeRaw
+            await running.update(ActivityContent(state: state, staleDate: state.endDate.addingTimeInterval(600)))
+            if let activity, running.id == activity.id {
+                self.activity = running
+            }
+        }
     }
 
     /// 结束当前实时活动

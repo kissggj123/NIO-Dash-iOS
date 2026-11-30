@@ -247,6 +247,23 @@ final class NIOService: ObservableObject {
         return dir
     }
 
+    /// 启动兜底：确保 Documents/NIO_Data 存在且非空。
+    /// UIFileSharingEnabled 开启后，「文件」App 仅在 Documents 非空时列出本 App；
+    /// 首装/未拉取过车况时目录尚未创建，导致 NIO_Data 不显示——冷启动时主动建目录并放占位文件。
+    nonisolated static func ensureSharedDataDirectory() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = docs.appendingPathComponent("NIO_Data", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let marker = dir.appendingPathComponent("README.txt")
+        if !FileManager.default.fileExists(atPath: marker.path) {
+            try? "NIO_Data 数据目录：车况快照 / 能耗模型样本与权重 / 观星先验库等文件存放于此，可通过「文件」App 或 Finder 直接访问。"
+                .write(to: marker, atomically: true, encoding: .utf8)
+        }
+    }
+
     private var vehicleFile: URL { dataDirectory.appendingPathComponent("vehicle.json") }
     private var cachedTyreFile: URL { dataDirectory.appendingPathComponent("cached_tyre.json") }
     private var cachedLvBattFile: URL { dataDirectory.appendingPathComponent("cached_lv_batt.json") }
@@ -513,6 +530,8 @@ final class NIOService: ObservableObject {
             async let c: () = fetchChange(force: force)
             async let k: () = fetchCheckin(force: force)
             _ = await (v, c, k)
+            // 每日自动签到：9:00 窗口开启后的当日首次全量刷新时执行
+            await runAutoCheckinIfNeeded()
             // 更新时间由 fetchVehicle 成功路径（真实拿到数据后）写入。
             // 此处不可无条件重置为当前时刻：请求被防抖吞掉或失败时，
             // 会把"更新时间"伪刷新成"现在"，导致桌面 Widget 恒显示"刚刚"。
@@ -1308,6 +1327,69 @@ final class NIOService: ObservableObject {
                 }
             } catch {
                 print("[NIOService] fetchCheckin 失败: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - 每日自动签到
+
+    /// 自动签到当日记账键（"YYYY-MM-DD"，当日已执行过即不再重放）
+    private static let autoCheckinDayKey = "nio_auto_checkin_last_day"
+
+    /// 每日自动签到（9:00 窗口，README 承诺的能力）。
+    /// 根因：此前只有 fetchCheckin 状态拉取（只读 + 30 分钟节流），
+    /// NIOCheckinLib 的 9:00 窗口 / 重试冷却是死代码，自动签到动作从未被任何链路触发。
+    /// 现改为：窗口开启后当日首次全量刷新（启动 / 回前台 / 手动刷新）重放签到接口一次，
+    /// 随后强刷签到状态确认连击天数；当日 200 即记账，不再重复请求。
+    func runAutoCheckinIfNeeded() async {
+        guard isConfigured else { return }
+        guard NIOCheckinLib.isCheckinWindowOpen() else { return }
+        let token = normalizeBearer(nioCheckinAccessToken.isEmpty ? nioVehicleAccessToken : nioCheckinAccessToken)
+        guard !token.isEmpty else { return }
+        guard UserDefaults.standard.string(forKey: Self.autoCheckinDayKey) != NIOCheckinLib.localDayKey() else { return }
+
+        // 与 fetchCheckin 相同的候选链路：抓包录入的签到接口优先，缺失则回退官方网关
+        var candidates: [String] = []
+        if !nioCheckinApiURL.isEmpty {
+            candidates.append(nioCheckinApiURL
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "//n/c", with: "/n/c"))
+        }
+        let primaryGateway = "https://gateway-front-external.nio.com/moat/10086/n/c/award/square?event=checkin&collection_id=1843940587332317185"
+        if !candidates.contains(primaryGateway) { candidates.append(primaryGateway) }
+
+        let today = NIOCheckinLib.localDayKey()
+        for targetCheckinURL in candidates {
+            guard let url = URL(string: targetCheckinURL) else { continue }
+            do {
+                var req = URLRequest(url: url)
+                req.httpMethod = "GET"
+                req.timeoutInterval = 20
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                applyDeviceFingerprint(to: &req, url: url)
+                req.setValue(token, forHTTPHeaderField: "Authorization")
+
+                let (data, response) = try await urlSession.data(for: req)
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { continue }
+                // 签到接口重放成功：当日记账并强刷连击天数
+                UserDefaults.standard.set(today, forKey: Self.autoCheckinDayKey)
+                if let rawJson = try? JSONSerialization.jsonObject(with: data),
+                   let ci = NIOOrderLib.extractCheckinData(from: rawJson) {
+                    checkinData = ci
+                    saveJSONAsync(ci, to: checkinFile)
+                } else {
+                    await fetchCheckin(force: true)
+                }
+                appendLog(NIOFetchLogEntry(
+                    category: "checkin", level: "info",
+                    message: "每日自动签到已执行（9:00 窗口）",
+                    detail: nil, timestamp: Date(),
+                    requestURL: targetCheckinURL, requestMethod: "GET",
+                    requestBody: nil, responsePreview: nil, statusCode: 200
+                ))
+                return
+            } catch {
+                continue
             }
         }
     }

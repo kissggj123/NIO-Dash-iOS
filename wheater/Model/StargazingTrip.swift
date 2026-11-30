@@ -69,6 +69,12 @@ struct StargazingTrip: Codable, Identifiable, Equatable, Hashable {
         return start > Date()
     }
 
+    /// 观测窗口已结束（UI 归档区归纳；无结束时间的行程不归档）
+    var isArchived: Bool {
+        guard let end = endDate else { return false }
+        return end < Date()
+    }
+
     /// 默认观测点（第一个推荐地点或日历事件坐标）
     var primaryLocation: RecommendedLocation? {
         recommendedLocations.first

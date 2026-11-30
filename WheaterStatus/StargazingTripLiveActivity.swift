@@ -20,21 +20,24 @@ struct StargazingTripLiveActivityWidget: Widget {
                 .widgetURL(islandOpenAppURL)
         } dynamicIsland: { context in
             let state = context.state
+            // 主题换装：跟随 ContentState.themeRaw 令牌取色（主题切换时由 App 侧 update 推送新快照）
+            let theme = WheaterThemeColors(themeRaw: state.themeRaw)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Label {
                         Text(state.name)
                             .font(.caption.bold())
+                            .foregroundStyle(theme.text)
                             .lineLimit(2)
                     } icon: {
                         Image(systemName: "sparkles")
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(theme.accent)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(state.locationName)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textSoft)
                         .lineLimit(2)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -44,38 +47,39 @@ struct StargazingTripLiveActivityWidget: Widget {
                         if let summary = state.weatherSummary {
                             Text(summary)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.textSoft)
                                 .lineLimit(1)
                         }
                     }
                 }
             } compactLeading: {
                 Image(systemName: "sparkles")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(theme.accent)
             } compactTrailing: {
                 countdownLabel(state: state)
                     .font(.caption2.monospacedDigit())
             } minimal: {
                 Image(systemName: "sparkles")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(theme.accent)
             }
         }
     }
 
     @ViewBuilder
     private func countdownLabel(state: StargazingTripAttributes.ContentState) -> some View {
+        let theme = WheaterThemeColors(themeRaw: state.themeRaw)
         let now = Date()
         if state.isFinished {
             Text("已结束")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textSoft)
         } else if now < state.startDate {
             Text(timerInterval: now...max(now.addingTimeInterval(1), state.startDate), countsDown: true)
                 .font(.caption2.monospacedDigit())
         } else {
             Text(timerInterval: now...max(now.addingTimeInterval(1), state.endDate), countsDown: true)
                 .font(.caption2.monospacedDigit())
-                .foregroundStyle(.green)
+                .foregroundStyle(theme.accent)
         }
     }
 }
@@ -134,7 +138,7 @@ struct StargazingLockScreenView: View {
                             .foregroundStyle(theme.textSoft)
                         Text(timerInterval: now...max(now.addingTimeInterval(1), state.endDate), countsDown: true)
                             .font(.system(size: 12, weight: .heavy, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.green)
+                            .foregroundStyle(theme.accent)
                             .frame(maxWidth: 130, alignment: .leading)
                     }
                 }

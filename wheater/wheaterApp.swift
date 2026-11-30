@@ -19,6 +19,8 @@ struct wheaterApp: App {
         }
         // 后台刷新注册（v5.2.0）：必须在启动完成前注册，否则 BGTaskScheduler 直接拒绝
         NIOService.registerBackgroundRefresh()
+        // 共享目录兜底：确保 Documents/NIO_Data 存在且非空，否则「文件」App 不列出本 App
+        NIOService.ensureSharedDataDirectory()
     }
 
     var body: some Scene {

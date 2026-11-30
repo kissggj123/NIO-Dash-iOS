@@ -2026,6 +2026,10 @@ public final class AnimeThemeService: ObservableObject {
         Task.detached(priority: .background) {
             await MainActor.run {
                 NIOService.shared.updateLiveActivity(force: true)
+                // 观星行程实时活动同步换装（此前只在观星页打开时才跟随主题）
+                Task {
+                    await StargazingTripActivityManager.shared.updateTheme(style.rawValue)
+                }
             }
         }
     }

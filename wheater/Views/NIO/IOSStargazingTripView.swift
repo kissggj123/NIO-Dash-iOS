@@ -37,10 +37,12 @@ struct IOSStargazingTripView: View {
     @ObservedObject private var activityManager = StargazingTripActivityManager.shared
     @ObservedObject private var themeService = AnimeThemeService.shared
     @ObservedObject private var calendar = StargazingCalendarService.shared
+    @ObservedObject private var feedService = ObservationFeedService.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var showImporter = false
     @State private var selectedTrip: StargazingTrip?
+    @State private var showArchived = false
     @AppStorage("nio_stargazing_red_mode") private var stargazingRedMode = false
 
     var body: some View {
@@ -69,6 +71,17 @@ struct IOSStargazingTripView: View {
                     .fixedSize()
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    // 手动检查云端数据源更新（期间转圈）
+                    Button {
+                        Task { await feedService.manualCheckWithFeedback() }
+                    } label: {
+                        if feedService.isChecking {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(feedService.isChecking)
                     Button {
                         importFromClipboard()
                     } label: {
@@ -113,6 +126,7 @@ struct IOSStargazingTripView: View {
 
     private var emptyState: some View {
         VStack(spacing: 14) {
+            feedInfoBar
             Image(systemName: "sparkles")
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(NIOThemePaint.accent)
@@ -142,17 +156,100 @@ struct IOSStargazingTripView: View {
     private var tripList: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
+                feedInfoBar
                 if let nearest = store.nearestUpcomingTrip {
                     nearestCard(nearest)
                 }
-                ForEach(store.trips) { trip in
+                ForEach(activeTrips) { trip in
                     tripRow(trip)
+                }
+                if !archivedTrips.isEmpty {
+                    archivedSection(archivedTrips)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    // MARK: 数据源信息条
+
+    /// 数据源版本 / 生成时间 / 最近检查时间（一行小字）
+    private var feedInfoBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(NIOThemePaint.accent)
+            Text(feedSummaryText)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(NIOThemePaint.textSoft)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(NIOThemePaint.chipFill))
+        .overlay(Capsule().stroke(NIOThemePaint.stroke, lineWidth: 1))
+    }
+
+    private var feedSummaryText: String {
+        var parts: [String] = []
+        if feedService.feedVersion.isEmpty {
+            parts.append("数据源未同步")
+        } else {
+            parts.append("数据版本 \(feedService.feedVersion)")
+        }
+        if let generated = feedService.generatedAt {
+            parts.append("生成于 \(Self.feedTimeFormatter.string(from: generated))")
+        }
+        if let checked = feedService.lastCheckedAt {
+            if Calendar.current.isDateInToday(checked) {
+                parts.append("今日 \(Self.feedClockFormatter.string(from: checked)) 检查")
+            } else {
+                parts.append("\(Self.feedTimeFormatter.string(from: checked)) 检查")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private static let feedTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M-d HH:mm"
+        return formatter
+    }()
+
+    private static let feedClockFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    // MARK: 行程分组
+
+    /// 观测窗口未结束的行程（正常展示）
+    private var activeTrips: [StargazingTrip] {
+        store.trips.filter { !$0.isArchived }
+    }
+
+    /// 已结束行程（归纳到折叠区，不删数据）
+    private var archivedTrips: [StargazingTrip] {
+        store.trips.filter { $0.isArchived }
+    }
+
+    /// 已归档行程折叠区：默认收起，计数展示
+    private func archivedSection(_ trips: [StargazingTrip]) -> some View {
+        DisclosureGroup(isExpanded: $showArchived) {
+            ForEach(trips) { trip in
+                tripRow(trip)
+            }
+        } label: {
+            Label("已归档行程 · \(trips.count)", systemImage: "archivebox")
+                .font(.subheadline.bold())
+                .foregroundStyle(NIOThemePaint.textSoft)
+                .padding(.vertical, 6)
         }
     }
 
