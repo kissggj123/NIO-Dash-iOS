@@ -124,7 +124,62 @@ struct NIOConfigBackupView: View {
         if scopes.contains("vehicle"), let inbox = UserDefaults.standard.object(forKey: "nio_last_push_payload") {
             payload["nio_last_push_payload"] = inbox
         }
+        // Documents 数据文件（能耗模型样本/权重、观星先验库、行程与快照缓存）随对应范围打包
+        let dataFiles = Self.readDataFiles(scopes: scopes)
+        if !dataFiles.isEmpty {
+            payload["data_files"] = dataFiles
+        }
         return payload
+    }
+
+    // MARK: - Documents 数据文件随包备份
+
+    /// 范围 → NIO_Data 目录下的数据文件（恢复端原样回写，重装不丢模型样本与先验）
+    static let dataFilesByScope: [String: [String]] = [
+        "vehicle": ["history.json", "journey.json", "daily_stats.json", "recent_journeys.json",
+                    "consumption_samples.json", "consumption_model.json"],
+        "stargazing": ["stargazing_learned_prior.json"],
+    ]
+    /// 单文件体积上限（base64 后进 JSON，异常大文件跳过避免备份膨胀）
+    private static let maxDataFileBytes = 10 * 1024 * 1024
+
+    private static var nioDataDirectory: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return docs.appendingPathComponent("NIO_Data", isDirectory: true)
+    }
+
+    /// 读取范围内存在的数据文件 → [文件名: base64]
+    static func readDataFiles(scopes: [String]) -> [String: String] {
+        var result: [String: String] = [:]
+        let dir = nioDataDirectory
+        for scope in scopes {
+            for filename in dataFilesByScope[scope] ?? [] {
+                let url = dir.appendingPathComponent(filename)
+                guard let data = try? Data(contentsOf: url),
+                      !data.isEmpty, data.count <= maxDataFileBytes else { continue }
+                result[filename] = data.base64EncodedString()
+            }
+        }
+        return result
+    }
+
+    /// 导出摘要：各范围键数 + 随包数据文件数（勾选变化即时刷新）
+    private var exportSummary: String {
+        guard !selectedScopes.isEmpty else { return "未选择任何范围" }
+        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        let domain = UserDefaults.standard.persistentDomain(forName: bundleID) ?? [:]
+        var fileCount = 0
+        var parts: [String] = []
+        let names = ["vehicle": "车辆", "stargazing": "观星", "core": "基础"]
+        for scope in selectedScopes {
+            let keys = domain.filter { !Self.scopeKey($0.key).isDisjoint(with: [scope]) }.count
+            fileCount += Self.readDataFiles(scopes: [scope]).count
+            parts.append("\(names[scope] ?? scope) \(keys) 项")
+        }
+        var summary = parts.joined(separator: " · ")
+        if fileCount > 0 { summary += " · \(fileCount) 个数据文件" }
+        return summary
     }
 
     /// 恢复：整包写回 UserDefaults，返回恢复的键数量（智能识别卡粘贴备份时也会调用）
@@ -153,8 +208,29 @@ struct NIOConfigBackupView: View {
         }
         // 观星数据专用恢复：行程去重合并入库 + 解析规则合并（旧档已补全内容不丢）
         let stargazingCount = StargazingTripStore.shared.restoreBackupStargazing(from: defaults)
+        // Documents 数据文件回写（能耗模型样本/权重、观星先验库、行程与快照缓存）
+        let fileCount = restoreDataFiles(from: payload)
+        // 先验库在启动时加载过磁盘，恢复后内存重载
+        StargazingLearnedLibrary.shared.reload()
         ud.synchronize()
-        return count + stargazingCount
+        return count + stargazingCount + fileCount
+    }
+
+    /// 回写备份携带的 Documents 数据文件（base64 → NIO_Data 目录，atomic 覆写）
+    private static func restoreDataFiles(from payload: [String: Any]) -> Int {
+        guard let files = payload["data_files"] as? [String: String], !files.isEmpty else { return 0 }
+        let dir = nioDataDirectory
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        var restored = 0
+        for (filename, base64) in files {
+            guard filename.hasSuffix(".json"), !filename.contains("/"),
+                  let data = Data(base64Encoded: base64), !data.isEmpty else { continue }
+            try? data.write(to: dir.appendingPathComponent(filename), options: .atomic)
+            restored += 1
+        }
+        return restored
     }
 
     var body: some View {
@@ -172,6 +248,10 @@ struct NIOConfigBackupView: View {
                     .font(.system(size: 12))
                 Toggle("基础偏好与其他配置（主题等）", isOn: $scopeCore)
                     .font(.system(size: 12))
+                // 导出摘要：本次将打包的配置项与数据文件数，勾选变化即时刷新
+                Label(exportSummary, systemImage: "doc.text.magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
 
             Section("备份") {
@@ -216,6 +296,8 @@ struct NIOConfigBackupView: View {
                 LabeledContent("内置签名密钥", value: "随 App 打包，重装自动恢复")
                     .font(.system(size: 11))
                 LabeledContent("手动覆盖的密钥", value: "包含在备份中")
+                    .font(.system(size: 11))
+                LabeledContent("能耗模型与先验库", value: "随范围打包数据文件")
                     .font(.system(size: 11))
                 LabeledContent("历史数据/日志", value: "不包含（仅配置）")
                     .font(.system(size: 11))
@@ -283,7 +365,7 @@ struct NIOConfigBackupView: View {
             Button("恢复并覆盖", role: .destructive) {
                 if let doc = pendingImportDocument {
                     let count = Self.restore(from: doc.json)
-                    showResult(count > 0 ? "已恢复 \(count) 项配置，请重启 App 生效" : "备份为空，未恢复任何配置",
+                    showResult(count > 0 ? "已恢复 \(count) 项（配置 + 数据文件），请重启 App 生效" : "备份为空，未恢复任何配置",
                                isError: count == 0)
                     UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                 }

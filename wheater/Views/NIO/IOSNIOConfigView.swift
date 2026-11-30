@@ -1667,6 +1667,32 @@ struct IOSNIOConfigView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(mintCyan.opacity(0.3), lineWidth: 1))
             }
+
+            Button {
+                service.exportConsumptionWeightsForCoreML()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.and.arrow.up.on.square")
+                        .foregroundStyle(Color.purple)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("导出 CoreML 权重 (DEBUG)")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                        Text("生成 coreml_export.json 供 tools/export_coreml.py 转换")
+                            .font(.system(size: 9))
+                            .foregroundStyle(NIOThemePaint.textSoft)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(NIOThemePaint.text.opacity(0.4))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(NIOThemePaint.fill)
+                .foregroundStyle(NIOThemePaint.text)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.purple.opacity(0.3), lineWidth: 1))
+            }
             #endif
 
             HStack(spacing: 12) {

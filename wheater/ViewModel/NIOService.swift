@@ -1953,14 +1953,36 @@ final class NIOService: ObservableObject {
                 latestSegment: segs.last,
                 fallbackMeasured: measured,
                 directory: directory)
+            // 检测 CoreML 模型是否已加载
+            let cmlLoaded = NIOConsumptionModelCoreML.loadCompiledModel(directory: directory) != nil
+            let cmlStatus = cmlLoaded ? "✅ CoreML 模型已启用" : "⬜ CoreML 未启用（使用内置岭回归）"
             let detail = "有效段 \(segs.count) · 模型样本 \(result.sampleCount) · "
                 + (result.prediction.map {
                     "预测 \($0.kwhPer100Km) kWh/100km（置信度\($0.confidence.rawValue)）"
                 } ?? "预测未就绪（回退实测均值）")
+                + " · \(cmlStatus)"
             await MainActor.run {
                 NIOService.shared.appendLog(NIOFetchLogEntry(
                     category: "consumption_model", level: "info",
                     message: "能耗模型自检完成", detail: detail,
+                    timestamp: Date(), requestURL: nil, requestMethod: nil,
+                    requestBody: nil, responsePreview: nil, statusCode: nil))
+            }
+        }
+    }
+
+    /// 把当前岭回归权重导出为 coreml_export.json，
+    /// 供 `python3 tools/export_coreml.py` 读取后生成 .mlpackage。
+    func exportConsumptionWeightsForCoreML() {
+        let directory = dataDirectory
+        Task.detached(priority: .background) {
+            NIOConsumptionModelCoreML.exportWeightsForPython(directory: directory)
+            let exportPath = directory.appendingPathComponent(NIOConsumptionModelCoreML.exportName).path
+            await MainActor.run {
+                NIOService.shared.appendLog(NIOFetchLogEntry(
+                    category: "consumption_model", level: "info",
+                    message: "CoreML 权重已导出",
+                    detail: "文件目录：\(directory.path)\n联合训练：python3 tools/export_coreml.py --input coreml_export.json --samples consumption_samples.json（同目录自动就位，重训更优时会产出 consumption_model_refit.json 回写覆盖 consumption_model.json）",
                     timestamp: Date(), requestURL: nil, requestMethod: nil,
                     requestBody: nil, responsePreview: nil, statusCode: nil))
             }

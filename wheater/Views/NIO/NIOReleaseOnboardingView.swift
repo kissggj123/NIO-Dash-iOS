@@ -15,6 +15,8 @@ struct NIOReleaseOnboardingView: View {
     let onDismiss: () -> Void
 
     @ObservedObject private var themeService = AnimeThemeService.shared
+    /// 入场动画开关：特性卡片逐条淡入上浮（stagger），图标缩放就位
+    @State private var appeared = false
 
     private var token: AnimeThemeToken { themeService.currentToken }
     private var accent: Color { Color(hex: token.accentColor) }
@@ -42,6 +44,8 @@ struct NIOReleaseOnboardingView: View {
                 Spacer(minLength: 20)
 
                 header
+                    .opacity(appeared ? 1 : 0)
+                    .scaleEffect(appeared ? 1 : 0.92)
 
                 if let release {
                     ScrollView(showsIndicators: false) {
@@ -69,6 +73,14 @@ struct NIOReleaseOnboardingView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color(hex: token.cardBackground))
                                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                // 逐条 stagger 入场：每张卡延迟 0.12s 淡入上浮
+                                .opacity(appeared ? 1 : 0)
+                                .offset(y: appeared ? 0 : 26)
+                                .animation(
+                                    .spring(response: 0.5, dampingFraction: 0.85)
+                                    .delay(0.15 + Double(idx) * 0.12),
+                                    value: appeared
+                                )
                             }
                         }
                         .padding(.horizontal, 20)
@@ -92,7 +104,13 @@ struct NIOReleaseOnboardingView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
+                .opacity(appeared ? 1 : 0)
+                .animation(.easeOut(duration: 0.4).delay(0.3), value: appeared)
             }
+        }
+        .onAppear {
+            guard !appeared else { return }
+            appeared = true
         }
         .transition(.opacity)
     }
@@ -120,9 +138,24 @@ struct NIOReleaseOnboardingView: View {
             Text(isWelcome ? "欢迎来到蔚来看板" : "蔚来看板已更新")
                 .font(.title.weight(.heavy))
                 .foregroundStyle(textPrimary)
-            Text(isWelcome ? "专为蔚来车主打造的二次元萌系车况看板" : release?.version ?? "")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            if isWelcome {
+                Text("专为蔚来车主打造的二次元萌系车况看板")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if let release {
+                // 更新页：版本号改为高亮胶囊徽章，比弱化文本更醒目
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.caption2.weight(.bold))
+                    Text(release.version)
+                        .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(accent.opacity(0.14)))
+                .overlay(Capsule().strokeBorder(accent.opacity(0.45), lineWidth: 1))
+                .foregroundStyle(accent)
+            }
         }
         .padding(.horizontal, 24)
     }

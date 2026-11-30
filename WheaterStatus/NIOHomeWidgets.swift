@@ -119,19 +119,26 @@ func nioWidgetBackground(theme: WheaterThemeColors, slot: NIOWidgetBackgroundSlo
 
 /// 内容层内嵌背景兜底：CarPlay 与待机（StandBy）展示会移除小组件的 containerBackground，
 /// 此时只剩裸内容。把同一张自定义背景图（复用对应展示位）+ 主题遮罩再画进内容层，
-/// 保证车机/待机上仍有壁纸与文字对比度；桌面端 containerBackground 仍在，此层视觉上被覆盖。
-@ViewBuilder
-func nioWidgetInnerBackground(theme: WheaterThemeColors, slot: NIOWidgetBackgroundSlot) -> some View {
-    if NIOWidgetBackgroundStore.hasRenderableImage(for: slot) {
-        ZStack {
-            NIOWidgetFocalBackground(slot: slot, theme: theme)
-            if let scrim = NIOWidgetBackgroundStore.scrimGradient(isDarkTheme: theme.isDark) {
-                scrim
+/// 保证车机/待机上仍有壁纸与文字对比度。
+/// 通过 showsWidgetContainerBackground 检测系统是否真的移除了容器背景：
+/// 桌面/第三方堆叠等场景容器背景仍在，此层返回透明，避免两层壁纸叠加错影。
+struct NIOWidgetInnerFallback: View {
+    @Environment(\.showsWidgetContainerBackground) private var showsContainerBackground
+    let theme: WheaterThemeColors
+    let slot: NIOWidgetBackgroundSlot
+
+    var body: some View {
+        if !showsContainerBackground, NIOWidgetBackgroundStore.hasRenderableImage(for: slot) {
+            ZStack {
+                NIOWidgetFocalBackground(slot: slot, theme: theme)
+                if let scrim = NIOWidgetBackgroundStore.scrimGradient(isDarkTheme: theme.isDark) {
+                    scrim
+                }
             }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        } else {
+            Color.clear
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    } else {
-        Color.clear
     }
 }
 
@@ -186,8 +193,8 @@ struct NIOVehicleSmallView: View {
 
     var body: some View {
         ZStack {
-            // CarPlay / 待机会移除 containerBackground，内容层再画一层壁纸兜底
-            nioWidgetInnerBackground(theme: theme, slot: .small)
+            // CarPlay / 待机会移除 containerBackground，仅在容器背景缺失时补一层壁纸
+            NIOWidgetInnerFallback(theme: theme, slot: .small)
             VStack(alignment: .leading, spacing: 0) {
             // 顶部：车辆图标 + 在线状态 + 状态图标
             HStack(spacing: 4) {
@@ -375,8 +382,8 @@ struct NIOVehicleMediumView: View {
 
     var body: some View {
         ZStack {
-            // CarPlay / 待机会移除 containerBackground，内容层再画一层壁纸兜底
-            nioWidgetInnerBackground(theme: theme, slot: .medium)
+            // CarPlay / 待机会移除 containerBackground，仅在容器背景缺失时补一层壁纸
+            NIOWidgetInnerFallback(theme: theme, slot: .medium)
             VStack(spacing: 8) {
         HStack(alignment: .top, spacing: 14) {
             // 左：电量与续航主区

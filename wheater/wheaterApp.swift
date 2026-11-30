@@ -44,9 +44,12 @@ struct wheaterApp: App {
                         NIOLocationKeepAlive.shared.requestAndStart()
                         // 控制胶囊上岛接力：App 激活时消费 Widget 扩展写入的快速上岛请求
                         NIOService.shared.checkPendingIslandRaise()
+                        // 观星数据源自动更新：App 激活立即检查，前台期间每小时轮询一次
+                        ObservationFeedService.shared.startMonitoring()
                     case .background:
                         // 退到后台预约一次 BGAppRefreshTask，后台仍定期刷新车况与灵动岛
                         NIOService.scheduleBackgroundRefresh()
+                        ObservationFeedService.shared.stopMonitoring()
                     default:
                         break
                     }

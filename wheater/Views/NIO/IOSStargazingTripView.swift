@@ -633,6 +633,7 @@ struct StargazingTripDetailView: View {
     @State private var compBortle = 4
     @State private var compLoaded = false
     @State private var autoCompletionApplied = false
+    @State private var completionExpanded = false
 
     private static let moonPhaseOptions = [
         ("new_moon", "🌑 新月"), ("waxing_crescent", "🌒 娥眉月"),
@@ -644,64 +645,96 @@ struct StargazingTripDetailView: View {
                                          "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
 
     private var completionCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("缺失字段补全", systemImage: "slider.horizontal.3")
-                .font(.subheadline.bold())
-                .foregroundStyle(NIOThemePaint.text)
-            Text("JSON 中缺失：\(completionFields.joined(separator: "、"))。月光 / Bortle / 常见流星雨 ZHR 已按天文计算与规则库自动回填；下方仅列出无法可靠推算的字段，需要手动确认。")
-                .font(.caption2)
-                .foregroundStyle(NIOThemePaint.textSoft)
-
-            if completionFields.contains("观测窗口") {
-                HStack(spacing: 10) {
-                    DatePicker("开始", selection: $compWindowStart)
-                        .font(.caption)
-                    DatePicker("结束", selection: $compWindowEnd)
-                        .font(.caption)
-                }
-            }
-            if completionFields.contains("ZHR") {
-                Stepper("ZHR 天顶流量：\(compZHR)/h", value: $compZHR, in: 5...500, step: 5)
-                    .font(.caption)
-            }
-            if completionFields.contains("月光") {
-                Picker("月相", selection: $compMoonPhase) {
-                    ForEach(Self.moonPhaseOptions, id: \.0) { Text($0.1).tag($0.0) }
-                }
-                .font(.caption)
-                HStack {
-                    Text("月光照度 \(Int(compMoonIllum))%")
-                        .font(.caption)
-                    Slider(value: $compMoonIllum, in: 0...100, step: 1)
-                }
-            }
-            if completionFields.contains("辐射点") {
-                Picker("辐射点方位", selection: $compRadiantAz) {
-                    ForEach(Self.compassOptions, id: \.self) { Text($0).tag($0) }
-                }
-                .font(.caption)
-                HStack {
-                    Text("极大高度 \(Int(compRadiantAlt))°")
-                        .font(.caption)
-                    Slider(value: $compRadiantAlt, in: 0...90, step: 1)
-                }
-            }
-            if completionFields.contains("Bortle") {
-                Picker("波特尔暗空等级", selection: $compBortle) {
-                    ForEach(1...9, id: \.self) { Text("Bortle \($0)").tag($0) }
-                }
-                .font(.caption)
-            }
-
+        VStack(alignment: .leading, spacing: 10) {
+            // 收起态：一行式摘要头（缺失项胶囊 + 展开箭头），点击展开手动补全控件
             Button {
-                saveCompletion()
+                withAnimation(.easeInOut(duration: 0.22)) { completionExpanded.toggle() }
             } label: {
-                Label("保存补全并记住规则", systemImage: "checkmark.seal")
-                    .font(.caption.bold())
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: 8) {
+                    Label("缺失字段补全", systemImage: "slider.horizontal.3")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(NIOThemePaint.text)
+                    Spacer()
+                    HStack(spacing: 4) {
+                        ForEach(completionFields.prefix(3), id: \.self) { field in
+                            Text(field)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(NIOThemePaint.warm.opacity(0.16)))
+                                .foregroundStyle(NIOThemePaint.warm)
+                        }
+                        if completionFields.count > 3 {
+                            Text("+\(completionFields.count - 3)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(NIOThemePaint.textSoft)
+                        }
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.bold())
+                        .foregroundStyle(NIOThemePaint.textSoft)
+                        .rotationEffect(.degrees(completionExpanded ? 180 : 0))
+                }
             }
-            .buttonStyle(NIOPressableButtonStyle())
-            .tint(NIOThemePaint.accent)
+            .buttonStyle(.plain)
+            .accessibilityLabel("缺失字段补全，共 \(completionFields.count) 项，点按展开")
+
+            if completionExpanded {
+                Text("月光 / Bortle / 常见流星雨 ZHR 已按天文计算与规则库自动回填；以下仅列出无法可靠推算的字段，补全后会保存为解析规则。")
+                    .font(.caption2)
+                    .foregroundStyle(NIOThemePaint.textSoft)
+
+                if completionFields.contains("观测窗口") {
+                    HStack(spacing: 10) {
+                        DatePicker("开始", selection: $compWindowStart)
+                            .font(.caption)
+                        DatePicker("结束", selection: $compWindowEnd)
+                            .font(.caption)
+                    }
+                }
+                if completionFields.contains("ZHR") {
+                    Stepper("ZHR 天顶流量：\(compZHR)/h", value: $compZHR, in: 5...500, step: 5)
+                        .font(.caption)
+                }
+                if completionFields.contains("月光") {
+                    Picker("月相", selection: $compMoonPhase) {
+                        ForEach(Self.moonPhaseOptions, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                    .font(.caption)
+                    HStack {
+                        Text("月光照度 \(Int(compMoonIllum))%")
+                            .font(.caption)
+                        Slider(value: $compMoonIllum, in: 0...100, step: 1)
+                    }
+                }
+                if completionFields.contains("辐射点") {
+                    Picker("辐射点方位", selection: $compRadiantAz) {
+                        ForEach(Self.compassOptions, id: \.self) { Text($0).tag($0) }
+                    }
+                    .font(.caption)
+                    HStack {
+                        Text("极大高度 \(Int(compRadiantAlt))°")
+                            .font(.caption)
+                        Slider(value: $compRadiantAlt, in: 0...90, step: 1)
+                    }
+                }
+                if completionFields.contains("Bortle") {
+                    Picker("波特尔暗空等级", selection: $compBortle) {
+                        ForEach(1...9, id: \.self) { Text("Bortle \($0)").tag($0) }
+                    }
+                    .font(.caption)
+                }
+
+                Button {
+                    saveCompletion()
+                } label: {
+                    Label("保存补全并记住规则", systemImage: "checkmark.seal")
+                        .font(.caption.bold())
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(NIOPressableButtonStyle())
+                .tint(NIOThemePaint.accent)
+            }
         }
         .padding(16)
         .background(
@@ -734,19 +767,27 @@ struct StargazingTripDetailView: View {
             labels.append("月光")
         }
         if trip.primaryLocation?.bortleClass == nil,
-           let location = trip.primaryLocation,
-           let bortle = StargazingLocalAstronomy.bortleFallback(locationName: location.name, tag: location.tag, city: location.city) {
-            completion["recommended_locations"] = trip.recommendedLocations.map { loc in
-                ["id": loc.id, "name": loc.name,
-                 "coordinates": ["lat": loc.lat, "lng": loc.lng],
-                 "bortle_class": loc == trip.primaryLocation ? bortle : (loc.bortleClass ?? bortle)]
+           let location = trip.primaryLocation {
+            // 先验优先：数据源学到的地名 → Bortle 映射；未命中退回地名静态规则库
+            let bortle = StargazingLearnedLibrary.shared.bortle(forLocation: location.name)
+                ?? StargazingLocalAstronomy.bortleFallback(locationName: location.name, tag: location.tag, city: location.city)
+            if let bortle {
+                completion["recommended_locations"] = trip.recommendedLocations.map { loc in
+                    ["id": loc.id, "name": loc.name,
+                     "coordinates": ["lat": loc.lat, "lng": loc.lng],
+                     "bortle_class": loc == trip.primaryLocation ? bortle : (loc.bortleClass ?? bortle)]
+                }
+                labels.append("Bortle")
             }
-            labels.append("Bortle")
         }
-        if trip.type?.lowercased().contains("meteor") == true, trip.zhr == nil,
-           let zhr = Self.inferredZHR(for: trip.name) {
-            completion["zhr"] = zhr
-            labels.append("ZHR")
+        if trip.type?.lowercased().contains("meteor") == true, trip.zhr == nil {
+            // 先验优先：数据源学到的事件名 → ZHR 映射；未命中退回 IMO 静态表
+            let zhr = StargazingLearnedLibrary.shared.zhr(forEventName: trip.name)
+                ?? Self.inferredZHR(for: trip.name)
+            if let zhr {
+                completion["zhr"] = zhr
+                labels.append("ZHR")
+            }
         }
         guard !completion.isEmpty else { return }
         if store.applyCompletion(completion, to: trip) {

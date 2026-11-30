@@ -368,6 +368,17 @@ enum NIOConsumptionModel {
         let predictedValue: Double
         let conf: Prediction.Confidence
 
+        // 4. CoreML 推理优先路径：NIO_Data 目录下存在编译后的 .mlpackage 时优先使用；
+        //    无文件或加载失败时静默 fallback 到内置岭回归，调用方无感知。
+        let coreMLModel = NIOConsumptionModelCoreML.loadCompiledModel(directory: directory)
+        if let cmlModel = coreMLModel,
+           let targetWindow,
+           let features = makeFeatures(window: targetWindow, journeys: journeys),
+           let cmlPrediction = NIOConsumptionModelCoreML.predict(
+               features: features, model: cmlModel, sampleCount: sampleCount) {
+            return (cmlPrediction, sampleCount)
+        }
+
         // 样本充足（>=3 段）且已完成回归拟合时，由微型岭回归模型推算
         if let weights, weights.sampleCount >= minSamples,
            let targetWindow,
