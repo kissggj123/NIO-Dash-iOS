@@ -471,6 +471,23 @@ enum NIOVehicleLib {
         CommandEntry(function: "rvs_set_poweroutlet", title: "对外放电", icon: "powerplug.fill", sensitive: true),
         CommandEntry(function: "rvs_set_engine_hood", title: "前舱盖", icon: "car.front.waves.up.fill", sensitive: true),
         CommandEntry(function: "rvs_set_immobilizer", title: "发动机禁用", icon: "engine.combustion.badge.exclamationmark", sensitive: true),
+        // 扩展指令集 III（6.10.5 iOS 包 strings 逆向，官方完整 rvs_* 目录）
+        CommandEntry(function: "rvs_set_ventilation_dry", title: "通风干燥", icon: "wind", sensitive: false),
+        CommandEntry(function: "rvs_set_deodorant_dry", title: "除味干燥", icon: "leaf.fill", sensitive: false),
+        CommandEntry(function: "rvs_set_quick_sterilization", title: "快速杀菌", icon: "sparkles.rectangle.stack", sensitive: false),
+        CommandEntry(function: "rvs_set_intelligent_odor_removal", title: "智能除味", icon: "aqi.medium", sensitive: false),
+        CommandEntry(function: "rvs_pet_mode", title: "宠物模式", icon: "dog.fill", sensitive: false),
+        CommandEntry(function: "rvs_camping_mode", title: "露营模式", icon: "tent.fill", sensitive: false),
+        CommandEntry(function: "rvs_defrost", title: "除霜", icon: "snowflake", sensitive: false),
+        CommandEntry(function: "rvs_charge_limit", title: "充电限值", icon: "gauge.with.needle", sensitive: true),
+        CommandEntry(function: "rvs_wakeup_vehicle", title: "唤醒车辆", icon: "wake", sensitive: false),
+        CommandEntry(function: "rvs_parking_light", title: "驻车灯", icon: "light.dim.fill", sensitive: false),
+        CommandEntry(function: "rvs_overheat_protection_ctrl", title: "过热保护", icon: "thermometer.high", sensitive: false),
+        CommandEntry(function: "rvs_in_car_seat_comfy", title: "座椅舒适", icon: "seat.left.forward.fill", sensitive: false),
+        CommandEntry(function: "rvs_fridge", title: "车载冰箱", icon: "refrigerator.fill", sensitive: false),
+        CommandEntry(function: "rvs_power_hold_mode", title: "电量保持", icon: "battery.75percent", sensitive: true),
+        CommandEntry(function: "rvs_rpa_out", title: "召车外出", icon: "car.arrow.right.fill", sensitive: true),
+        CommandEntry(function: "rvs_nbs_op", title: "换电操作", icon: "arrow.triangle.swap", sensitive: true),
     ]
 
     /// 车控 POST body 参与签名的两种档位（逆向实测：POST 的 JSON body 必须参与签名，
@@ -2022,15 +2039,18 @@ public final class AnimeThemeService: ObservableObject {
             self.currentStyle = style
         }
         UserDefaults.standard.set(style.rawValue, forKey: "nio_app_anime_theme")
-        // 异步后台同步灵动岛 / 锁屏实时活动主题换装，杜绝主线程卡顿
+        // 车况实时活动换装：数据构建较重，放到后台任务再回主线程，杜绝主线程卡顿
         Task.detached(priority: .background) {
             await MainActor.run {
                 NIOService.shared.updateLiveActivity(force: true)
-                // 观星行程实时活动同步换装（此前只在观星页打开时才跟随主题）
-                Task {
-                    await StargazingTripActivityManager.shared.updateTheme(style.rawValue)
-                }
             }
+        }
+        // 观星行程实时活动同步换装：直接在当前（UI）优先级派发。
+        // 此前嵌在 background Task.detached → MainActor.run 里再起子任务，
+        // 继承了 background 优先级，主执行器被动画/轮询高优任务持续占满时会被长期饿推迟，
+        // 表现为「切了主题灵动岛迟迟不变色」；且观星活动没有周期性刷新兜底，一次丢拍就永久旧主题。
+        Task {
+            await StargazingTripActivityManager.shared.updateTheme(style.rawValue)
         }
     }
 
@@ -2235,6 +2255,17 @@ enum NIOConsumptionLib {
             let interiorRises = valid[(anchorIndex + 1)..<index]
                 .contains { $0.soc > anchor.soc + socRiseTolerance }
             guard !interiorRises, snap.soc < anchor.soc - socRiseTolerance else {
+                // 充电后首段行程修复：段内出现 SOC 回升（中途充电/换电）时，把锚点前移到
+                // 段内 SOC 峰值（充满完成点）重新开窗，而不是整段丢弃。
+                // 旧逻辑 anchorIndex = index 会把"充电前锚点 → 行程结束"整段扔掉——
+                // 家充用户每次出行前都充电，导致所有 >20km 行程永远进不了能耗样本库。
+                if interiorRises {
+                    let window = valid[(anchorIndex + 1)...index]
+                    if let peak = window.indices.max(by: { window[$0].soc < window[$1].soc }) {
+                        anchorIndex = peak
+                        continue
+                    }
+                }
                 anchorIndex = index
                 continue
             }

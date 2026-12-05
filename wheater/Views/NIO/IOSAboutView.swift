@@ -304,9 +304,9 @@ struct IOSAboutView: View {
                     isIconBouncing = false
                 }
                 // 进入恋爱好感度实验室（蜜柑 🍊 × 夏老师 🫧 双人互评）
-                // 触发彩蛋后，设置页将出现常驻入口
-                NIODatingVault.markDiscovered()
-                showDatingLab = true
+                // 入口暂时隐藏（功能本体保留）：触发彩蛋后不再自动进入实验室
+                // NIODatingVault.markDiscovered()
+                // showDatingLab = true
             }
 
             VStack(spacing: 4) {
@@ -693,6 +693,13 @@ enum NIOAboutReleases {
             date: "2026-12",
             isLatest: true,
             items: [
+                ("🚗 蔚来官方 App 功能移植（6.10.5 逆向）", [
+                    "📰 社区推荐帖流：还原官方 App 社区首页推荐（square/feed 网关梯队 + 卡片列表），打开即拉取最新帖子，不走代理直连",
+                    "📊 AI 月报：旅程月度总结（每日里程柱状图 + AI 文案点评），数据本地计算离线可用",
+                    "🏆 行程成就体系：官方里程碑接口（journey/milestone）+ 本地徽章兜底（首航/千里/万里同行）",
+                    "🎛 车控指令集扩充：从官方 rvs_* 目录新增宠物模式、露营模式、除霜、车载冰箱、换电操作等 18 项指令",
+                    "📡 车控会话与社区请求强制绕过系统代理，国内直连"
+                ]),
                 ("🔭 观星更新体验", [
                     "🔄 手动检查更新：观星页新增刷新按钮，检查中转圈禁用，结果横幅反馈",
                     "📊 数据版本信息条：显示当前数据版本、生成时间与最近检查时间",
@@ -1549,7 +1556,8 @@ struct NIOAboutLongShareView: View {
                         )
                     }
 
-                    // 恋爱实验室引擎卡（填补右栏下方空白，实时读取当前算法版本）
+                    // 恋爱实验室入口暂时整体隐藏（含引擎卡），恢复时取消注释
+                    /*
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Text("🧮 恋爱好感度实验室")
@@ -1579,6 +1587,7 @@ struct NIOAboutLongShareView: View {
                         RoundedRectangle(cornerRadius: 10)
                             .stroke(ink.opacity(0.05), lineWidth: 1)
                     )
+                     */
                 }
                 .frame(width: 400)
             }

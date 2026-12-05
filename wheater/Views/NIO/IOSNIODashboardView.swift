@@ -90,6 +90,8 @@ struct IOSNIODashboardView: View {
     @State private var showSettings = false
     @State private var showLogs = false
     @State private var showStargazing = false
+    @State private var showCommunity = false
+    @State private var showMonthlyReport = false
     @State private var selectedSection: DashboardSection = .overview
     @State private var sidebarSection: NIOSidebarSection? = .overview
     @State private var splitVisibility: NavigationSplitViewVisibility = .all
@@ -179,6 +181,12 @@ struct IOSNIODashboardView: View {
                     Button { showStargazing = true } label: {
                         Image(systemName: "sparkles")
                     }
+                    Button { showCommunity = true } label: {
+                        Image(systemName: "newspaper")
+                    }
+                    Button { showMonthlyReport = true } label: {
+                        Image(systemName: "chart.bar.xaxis")
+                    }
                     Button { showSettings = true } label: {
                         Image(systemName: "slider.horizontal.3")
                     }
@@ -187,6 +195,8 @@ struct IOSNIODashboardView: View {
             .sheet(isPresented: $showSettings) { IOSNIOConfigView() }
             .sheet(isPresented: $showLogs) { IOSNIOFetchLogView() }
             .sheet(isPresented: $showStargazing) { IOSStargazingTripView() }
+            .sheet(isPresented: $showCommunity) { IOSNIOCommunityView() }
+            .sheet(isPresented: $showMonthlyReport) { NIOMonthlyReportView() }
             .onReceive(NotificationCenter.default.publisher(for: .stargazingOpenRequest)) { _ in
                 // 系统分享导入成功后自动跳转观星界面
                 showStargazing = true
@@ -231,6 +241,11 @@ struct IOSNIODashboardView: View {
                             .font(.system(size: 14))
                     }
                     .buttonStyle(.borderless)
+                    Button { showCommunity = true } label: {
+                        Image(systemName: "newspaper")
+                            .font(.system(size: 14))
+                    }
+                    .buttonStyle(.borderless)
                     Button { showSettings = true } label: {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 14))
@@ -241,6 +256,7 @@ struct IOSNIODashboardView: View {
                 .padding(.vertical, 10)
             }
             .sheet(isPresented: $showStargazing) { IOSStargazingTripView() }
+            .sheet(isPresented: $showCommunity) { IOSNIOCommunityView() }
             .onReceive(NotificationCenter.default.publisher(for: .stargazingOpenRequest)) { _ in
                 showStargazing = true
             }

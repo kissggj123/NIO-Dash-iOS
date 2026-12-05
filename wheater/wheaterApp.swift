@@ -48,6 +48,12 @@ struct wheaterApp: App {
                         NIOService.shared.checkPendingIslandRaise()
                         // 观星数据源自动更新：App 激活立即检查，前台期间每小时轮询一次
                         ObservationFeedService.shared.startMonitoring()
+                        // 观星实时活动主题对账：App 重启 / 主题切换丢拍后，
+                        // 岛上活动快照可能带着旧主题，每次激活兜底同步一次（幂等，同值跳过）
+                        Task {
+                            await StargazingTripActivityManager.shared
+                                .updateTheme(AnimeThemeService.shared.currentStyle.rawValue)
+                        }
                     case .background:
                         // 退到后台预约一次 BGAppRefreshTask，后台仍定期刷新车况与灵动岛
                         NIOService.scheduleBackgroundRefresh()

@@ -13,6 +13,9 @@ import SwiftUI
 struct NIOReleaseOnboardingView: View {
     let isWelcome: Bool
     let onDismiss: () -> Void
+    /// 版本回顾彩蛋：外部入口（设置页「版本回顾彩蛋」）传入 true，打开即强制进入时光机模式，
+    /// 从第一卷开始翻阅 NIOAboutReleases.all 全部历史更新卷（复古老照片滤镜 + 卷号标注）
+    var isRecap: Bool = false
 
     @ObservedObject private var themeService = AnimeThemeService.shared
     /// 入场动画开关：特性卡片逐条淡入上浮（stagger），图标缩放就位
@@ -153,6 +156,10 @@ struct NIOReleaseOnboardingView: View {
         .onAppear {
             guard !appeared else { return }
             appeared = true
+            // 版本回顾彩蛋：从外部入口打开时直接激活时光机（第 1 卷起翻），无需再连点图标
+            if isRecap, timeMachineIndex == nil, NIOAboutReleases.all.count > 1 {
+                timeMachineIndex = 0
+            }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: timeMachineIndex)
         .saturation(isTimeMachine ? 0.35 : 1) // 时光机复古老照片滤镜
@@ -180,7 +187,7 @@ struct NIOReleaseOnboardingView: View {
             )
             .onTapGesture(count: 3) { handleIconTap() } // 彩蛋入口
             .shadow(color: glow.opacity(0.5), radius: 10, y: 4)
-            Text(isWelcome ? "欢迎来到蔚来看板" : "蔚来看板已更新")
+            Text(isRecap ? "时光机 · 版本回顾" : (isWelcome ? "欢迎来到蔚来看板" : "蔚来看板已更新"))
                 .font(.title.weight(.heavy))
                 .foregroundStyle(textPrimary)
             if isWelcome {
@@ -188,11 +195,11 @@ struct NIOReleaseOnboardingView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else if let release {
-                // 更新页：版本号改为高亮胶囊徽章，比弱化文本更醒目
+                // 更新页：版本号改为高亮胶囊徽章，比弱化文本更醒目（时光机中跟随当前翻阅的卷）
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles")
                         .font(.caption2.weight(.bold))
-                    Text(release.version)
+                    Text(displayRelease?.version ?? release.version)
                         .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
                 }
                 .padding(.horizontal, 12)

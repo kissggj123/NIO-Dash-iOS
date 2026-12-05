@@ -33,6 +33,8 @@ struct IOSNIOConfigView: View {
     @State private var showStargazingTripSheet = false
     @AppStorage(NIODatingVault.discoveredKey) private var datingLabDiscovered = false
     @State private var showDatingLabSheet = false
+    // 🕰 版本回顾彩蛋 sheet（复用 OOTD 时光机模式）
+    @State private var showReleaseRecapSheet = false
     @AppStorage("nio_prefer_actual_range") private var preferActualRange = false
     @ObservedObject private var themeService = AnimeThemeService.shared
     @ObservedObject private var vpnManager = NIOVPNManager.shared
@@ -218,6 +220,10 @@ struct IOSNIOConfigView: View {
             }
             .adaptivePresentation(isPresented: $showReleaseNotesSheet) {
                 IOSReleaseNotesView()
+            }
+            // 版本回顾彩蛋：强制进入时光机模式，从第一卷开始翻阅全部历史更新日志
+            .adaptivePresentation(isPresented: $showReleaseRecapSheet) {
+                NIOReleaseOnboardingView(isWelcome: false, onDismiss: { showReleaseRecapSheet = false }, isRecap: true)
             }
             .adaptivePresentation(isPresented: $showStargazingTripSheet) {
                 IOSStargazingTripView()
@@ -1725,32 +1731,57 @@ struct IOSNIOConfigView: View {
                 }
             }
 
-            // 💞 恋爱好感度实验室：触发彩蛋后常驻入口（蜜柑 🍊 × 夏老师 🫧 双人互评）
-            if datingLabDiscovered {
-                Button(action: { showDatingLabSheet = true }) {
-                    HStack(spacing: 8) {
-                        Text("💞")
-                            .font(.system(size: 14))
-                        Text("恋爱好感度实验室")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(NIOThemePaint.text)
-                        Spacer()
-                        Text("蜜柑 🍊 × 夏老师 🫧")
-                            .font(.system(size: 10))
-                            .foregroundStyle(sakuraPink)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(NIOThemePaint.text.opacity(0.4))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(NIOThemePaint.fill)
-                    .foregroundStyle(NIOThemePaint.text)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(sakuraPink.opacity(0.35), lineWidth: 1))
+            // 💞 恋爱好感度实验室：入口暂时隐藏（功能本体保留，随时可恢复）
+            // if datingLabDiscovered {
+            //     Button(action: { showDatingLabSheet = true }) {
+            //         HStack(spacing: 8) {
+            //             Text("💞")
+            //                 .font(.system(size: 14))
+            //             Text("恋爱好感度实验室")
+            //                 .font(.system(size: 13, weight: .bold, design: .rounded))
+            //                 .foregroundStyle(NIOThemePaint.text)
+            //             Spacer()
+            //             Text("蜜柑 🍊 × 夏老师 🫧")
+            //                 .font(.system(size: 10))
+            //                 .foregroundStyle(sakuraPink)
+            //             Image(systemName: "chevron.right")
+            //                 .font(.system(size: 11, weight: .semibold))
+            //                 .foregroundStyle(NIOThemePaint.text.opacity(0.4))
+            //         }
+            //         .padding(.horizontal, 14)
+            //         .padding(.vertical, 12)
+            //         .background(NIOThemePaint.fill)
+            //         .foregroundStyle(NIOThemePaint.text)
+            //         .clipShape(RoundedRectangle(cornerRadius: 12))
+            //         .overlay(RoundedRectangle(cornerRadius: 12).stroke(sakuraPink.opacity(0.35), lineWidth: 1))
+            //     }
+            //     .buttonStyle(NIOPressableButtonStyle())
+            // }
+
+            // 🕰 版本回顾彩蛋：复用 OOTD 更新引导页的时光机模式，翻阅全部历史更新卷（复古老照片滤镜）
+            Button(action: { showReleaseRecapSheet = true }) {
+                HStack(spacing: 8) {
+                    Text("🕰️")
+                        .font(.system(size: 14))
+                    Text("版本回顾彩蛋")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(NIOThemePaint.text)
+                    Spacer()
+                    Text("时光机 · 历史更新卷")
+                        .font(.system(size: 10))
+                        .foregroundStyle(sakuraPink)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(NIOThemePaint.text.opacity(0.4))
                 }
-                .buttonStyle(NIOPressableButtonStyle())
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(NIOThemePaint.fill)
+                .foregroundStyle(NIOThemePaint.text)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(sakuraPink.opacity(0.35), lineWidth: 1))
             }
+            .buttonStyle(NIOPressableButtonStyle())
 
             // 🔭 观星行程：JSON 导入 / 实时天气 / 实时活动 / 系统日历
             Button(action: { showStargazingTripSheet = true }) {

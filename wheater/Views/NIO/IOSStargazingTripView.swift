@@ -176,26 +176,38 @@ struct IOSStargazingTripView: View {
 
     // MARK: 数据源信息条
 
-    /// 数据源版本 / 生成时间 / 最近检查时间（一行小字）
+    /// 数据源版本 / 生成时间 / 最近检查时间（上下两行：长版本号不再被单行挤压截断）
     private var feedInfoBar: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(NIOThemePaint.accent)
-            Text(feedSummaryText)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(NIOThemePaint.textSoft)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(NIOThemePaint.accent)
+                Text(feedVersionText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(NIOThemePaint.textSoft)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer(minLength: 0)
+            }
+            if let checkText = feedCheckText {
+                Text(checkText)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(NIOThemePaint.textSoft.opacity(0.8))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.leading, 16)
+            }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(Capsule().fill(NIOThemePaint.chipFill))
-        .overlay(Capsule().stroke(NIOThemePaint.stroke, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 14).fill(NIOThemePaint.chipFill))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(NIOThemePaint.stroke, lineWidth: 1))
     }
 
-    private var feedSummaryText: String {
+    /// 第一行：数据版本 + 生成时间
+    private var feedVersionText: String {
         var parts: [String] = []
         if feedService.feedVersion.isEmpty {
             parts.append("数据源未同步")
@@ -205,14 +217,16 @@ struct IOSStargazingTripView: View {
         if let generated = feedService.generatedAt {
             parts.append("生成于 \(Self.feedTimeFormatter.string(from: generated))")
         }
-        if let checked = feedService.lastCheckedAt {
-            if Calendar.current.isDateInToday(checked) {
-                parts.append("今日 \(Self.feedClockFormatter.string(from: checked)) 检查")
-            } else {
-                parts.append("\(Self.feedTimeFormatter.string(from: checked)) 检查")
-            }
-        }
         return parts.joined(separator: " · ")
+    }
+
+    /// 第二行：最近检查时间（未检查过则不展示）
+    private var feedCheckText: String? {
+        guard let checked = feedService.lastCheckedAt else { return nil }
+        if Calendar.current.isDateInToday(checked) {
+            return "最近检查 · 今日 \(Self.feedClockFormatter.string(from: checked))"
+        }
+        return "最近检查 · \(Self.feedTimeFormatter.string(from: checked))"
     }
 
     private static let feedTimeFormatter: DateFormatter = {

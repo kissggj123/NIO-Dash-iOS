@@ -73,6 +73,9 @@
 		AA92000B2F00000000EED680 /* Services/ObservationFeedService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA93000A2F00000000EED680 /* Services/ObservationFeedService.swift */; };
 		AA92000C2F00000000EED680 /* Services/StargazingLearnedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA93000B2F00000000EED680 /* Services/StargazingLearnedLibrary.swift */; };
 		AA93000B2F00000001EED680 /* NIO/NIOConsumptionModelCoreML.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA93000A2F00000001EED680 /* NIO/NIOConsumptionModelCoreML.swift */; };
+		AA92000D2F00000000EED680 /* Services/NIOCommunityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA93000C2F00000000EED680 /* Services/NIOCommunityService.swift */; };
+		AA92000E2F00000000EED680 /* NIO/IOSNIOCommunityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA93000D2F00000000EED680 /* NIO/IOSNIOCommunityView.swift */; };
+		AA92000F2F00000000EED680 /* NIO/NIOMonthlyReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA93000E2F00000000EED680 /* NIO/NIOMonthlyReportView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -178,6 +181,9 @@
 		AA9300082F00000000EED680 /* Services/StargazingLocalAstronomy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/StargazingLocalAstronomy.swift; sourceTree = "<group>"; };
 		AA9300092F00000000EED680 /* NIO/NIOConsumptionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NIO/NIOConsumptionModel.swift; sourceTree = "<group>"; };
 		AA93000A2F00000000EED680 /* Services/ObservationFeedService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/ObservationFeedService.swift; sourceTree = "<group>"; };
+		AA93000C2F00000000EED680 /* Services/NIOCommunityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/NIOCommunityService.swift; sourceTree = "<group>"; };
+		AA93000D2F00000000EED680 /* NIO/IOSNIOCommunityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NIO/IOSNIOCommunityView.swift; sourceTree = "<group>"; };
+		AA93000E2F00000000EED680 /* NIO/NIOMonthlyReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NIO/NIOMonthlyReportView.swift; sourceTree = "<group>"; };
 		AA93000B2F00000000EED680 /* Services/StargazingLearnedLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/StargazingLearnedLibrary.swift; sourceTree = "<group>"; };
 		AA93000A2F00000001EED680 /* NIO/NIOConsumptionModelCoreML.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NIO/NIOConsumptionModelCoreML.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -236,6 +242,7 @@
 				AA1000132C3E846500EED680 /* Services/VPN/NIOCredentialReceiver.swift */,
 				AA9300042F00000000EED680 /* Services/StargazingWeatherService.swift */,
 				AA93000A2F00000000EED680 /* Services/ObservationFeedService.swift */,
+				AA93000C2F00000000EED680 /* Services/NIOCommunityService.swift */,
 				AA93000B2F00000000EED680 /* Services/StargazingLearnedLibrary.swift */,
 				AA9300052F00000000EED680 /* Services/StargazingCalendarService.swift */,
 				AA9300082F00000000EED680 /* Services/StargazingLocalAstronomy.swift */,
@@ -296,6 +303,8 @@
 				AA7100072D21000000EED680 /* NIO/NIODating36Questions.swift */,
 				AA7100082D21000000EED680 /* NIO/NIOSchematicCarView.swift */,
 				AA9300062F00000000EED680 /* NIO/IOSStargazingTripView.swift */,
+				AA93000D2F00000000EED680 /* NIO/IOSNIOCommunityView.swift */,
+				AA93000E2F00000000EED680 /* NIO/NIOMonthlyReportView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -513,6 +522,9 @@
 				AA9200062F00000000EED680 /* Services/StargazingCalendarService.swift in Sources */,
 				AA9200092F00000000EED680 /* Services/StargazingLocalAstronomy.swift in Sources */,
 				AA9200072F00000000EED680 /* NIO/IOSStargazingTripView.swift in Sources */,
+				AA92000D2F00000000EED680 /* Services/NIOCommunityService.swift in Sources */,
+				AA92000E2F00000000EED680 /* NIO/IOSNIOCommunityView.swift in Sources */,
+				AA92000F2F00000000EED680 /* NIO/NIOMonthlyReportView.swift in Sources */,
 			);
 		};
 		2B902BE628D91FFF003FB942 /* Sources */ = {

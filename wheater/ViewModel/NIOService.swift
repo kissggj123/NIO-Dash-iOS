@@ -135,6 +135,8 @@ final class NIOService: ObservableObject {
     @Published var checkinData: NIOCheckinData?
     /// 行程环形缓存（≤200 条按 tripId 去重）：供能耗模型特征对齐，不直接进 UI
     private var journeyHistoryCache: [NIOJourney] = []
+    /// 只读暴露（AI 月报/成就视图统计口径）
+    var journeysForInsights: [NIOJourney] { journeyHistoryCache }
     @Published var history: [NIOVehicleSnapshot] = []
     /// SOC 差值实测电耗（近 10 段纯行驶段加权均值），随 history 更新在后台重算，供能耗评分卡直接读取
     @Published var measuredConsumption: NIOConsumptionLib.MeasuredConsumption? = nil
@@ -202,6 +204,8 @@ final class NIOService: ObservableObject {
         config.timeoutIntervalForRequest = 15.0
         config.timeoutIntervalForResource = 30.0
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // 蔚来官方接口为国内直连服务，强制绕过系统代理（用户要求：NIO 请求不走代理）
+        config.connectionProxyDictionary = [:]
         return URLSession(configuration: config)
     }()
 
@@ -229,14 +233,17 @@ final class NIOService: ObservableObject {
         return "NextevCar/\(version) (com.do1.WeiLaiApp; build:\(build); iOS \(UIDevice.current.systemVersion)) Alamofire/5.9.1"
     }
 
-    private func applyDeviceFingerprint(to req: inout URLRequest, url: URL?) {
+    func applyDeviceFingerprint(to req: inout URLRequest, url: URL?) {
         req.setValue(unifiedUserAgent(for: url), forHTTPHeaderField: "User-Agent")
         if !nioDeviceId.isEmpty {
             req.setValue(nioDeviceId, forHTTPHeaderField: "User-Guid")
         }
     }
 
-    private var dataDirectory: URL {
+    /// 社区/内容类接口的鉴权（与车控同源：优先用户级 token，回退车级 token）
+    var effectiveCommunityAuth: String { effectiveCommandAuth }
+
+    var dataDirectory: URL {
         // 文档目录理论上恒存在；不用强制解包，兜底沙盒临时目录
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -1966,6 +1973,25 @@ final class NIOService: ObservableObject {
         } catch {
             return nil
         }
+    }
+
+    /// 行程里程碑（官方成就接口逆向：/api/1/vehicle/journey/milestone，失败返回 nil 由本地徽章兜底）
+    func fetchJourneyMilestones() async -> [[String: Any]]? {
+        guard let (obj, code) = await signedGet(host: "icar.nio.com", path: "/api/1/vehicle/journey/milestone") else { return nil }
+        if (obj["result_code"] as? String) == "success" {
+            let d = obj["data"] as? [String: Any] ?? [:]
+            for key in ["milestones", "milestone_list", "list"] {
+                if let arr = d[key] as? [[String: Any]], !arr.isEmpty { return arr }
+            }
+            if let arr = obj["data"] as? [[String: Any]], !arr.isEmpty { return arr }
+        } else {
+            appendLog(NIOFetchLogEntry(
+                category: "journey_milestone", level: "warn",
+                message: "里程碑接口未返回数据", detail: "result_code=\(obj["result_code"] as? String ?? "") HTTP=\(code)",
+                timestamp: Date(), requestURL: "/api/1/vehicle/journey/milestone", requestMethod: "GET",
+                requestBody: nil, responsePreview: nil, statusCode: code))
+        }
+        return nil
     }
 
     /// 拉取最近一次完整行程与当日里程统计（失败静默，不干扰主车况流程）

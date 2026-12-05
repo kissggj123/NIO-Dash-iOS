@@ -678,6 +678,10 @@ final class StargazingTripActivityManager: ObservableObject {
             activity = running
             activeActivityID = running.attributes.tripID
         }
+        // 主题对账：重新发现的活动快照可能还带着创建时的旧主题
+        // （如上次主题切换时 App 刚重启、活动尚未同步进 activities 列表而被漏更），
+        // 这里把当前全局主题再推一次；updateTheme 内有同值跳过，幂等且开销极小
+        await updateTheme(AnimeThemeService.shared.currentStyle.rawValue)
     }
 
     var isRunning: Bool { activity != nil }
@@ -758,12 +762,17 @@ final class StargazingTripActivityManager: ObservableObject {
 
     /// 结束当前实时活动
     func endCurrentActivity() async {
-        guard let activity else { return }
-        var state = activity.contentState
-        state.isFinished = true
-        await activity.end(
-            ActivityContent(state: state, staleDate: nil),
-            dismissalPolicy: .immediate)
+        // App 重启后持有引用为空：兜底遍历系统活动结束同类型实时活动，
+        // 否则旧活动残留在岛上（带着旧主题旧数据），再次「加入实时活动」还会叠加第二个活动
+        let targets: [Activity<StargazingTripAttributes>] =
+            activity != nil ? [activity!] : Array(Activity<StargazingTripAttributes>.activities)
+        for target in targets {
+            var state = target.contentState
+            state.isFinished = true
+            await target.end(
+                ActivityContent(state: state, staleDate: nil),
+                dismissalPolicy: .immediate)
+        }
         self.activity = nil
         activeActivityID = nil
     }
