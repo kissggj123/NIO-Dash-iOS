@@ -38,13 +38,14 @@ final class NIOCommunityService: ObservableObject {
     private static let hitGatewayKey = "nio_community_hit_gateway"
     private static let cacheFile = "community_feed_cache.json"
 
-    /// 网关候选梯队（community feed 官方网关由服务端配置下发，端上按已知模式穷举）
+    /// 网关候选梯队（实测：moat/10086 可达且走 Authorization 校验，与签到接口同体系；
+    /// app.nio.com 直连该路径返回 403，仅作兜底）
     private var gatewayCandidates: [String] {
         let base = "/n/a/csd_community/app/square/feed"
         var list: [String] = [
+            "https://gateway-front-external.nio.com/moat/10086\(base)",
             "https://app.nio.com\(base)",
             "https://gateway-front-external.nio.com\(base)",
-            "https://gateway-front-external.nio.com/moat/10086\(base)",
             "https://gateway-front-external.nio.com/moat/1100367\(base)",
             "https://cetus.nio.com\(base)"
         ]
@@ -100,6 +101,11 @@ final class NIOCommunityService: ObservableObject {
                 let http = resp as? HTTPURLResponse
                 guard http?.statusCode == 200, let obj = try? JSONSerialization.jsonObject(with: data) else {
                     statusMessage = "网关 \(hostLabel(gateway)) 返回 HTTP \(http?.statusCode ?? 0)"
+                    continue
+                }
+                if let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   parsed["result_code"] as? String == "auth_failed" {
+                    statusMessage = "网关 \(hostLabel(gateway)) 鉴权失败：\(parsed["display_msg"] as? String ?? "未知")"
                     continue
                 }
                 let parsed = Self.parsePosts(from: obj)
